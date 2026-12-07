@@ -76,8 +76,8 @@ les numéros de ligne ; la sélection ou le double-clic ouvre la lecture.
 
 | Mécanisme | Limite |
 | --- | --- |
-| Surfaces DOM simultanées | 36 (pool réutilisé) |
-| Instances CodeMirror | 1 (surface de lecture) |
+| Surfaces DOM simultanées | 36, réduites à 18 au-delà de 40 fichiers visibles |
+| Instances CodeMirror | 1 (surface de lecture), détruite à la fermeture |
 | Prévisualisation par fichier | 48 lignes (endpoint batch), 96 Kio/fichier |
 | Cache de prévisualisations | 240 entrées LRU |
 | Cache de surlignage | 200 entrées (fichier + nombre de lignes) |
@@ -173,6 +173,7 @@ Captures :
 - `docs/img/mission8-horizontal.png` — défilement horizontal.
 - `docs/img/mission8-demo-100k.png` — démonstration 100k avec contenu synthétique.
 - `docs/img/mission8-demo-500k.png` — démonstration 500k expérimentale.
+- `docs/img/mission9-map.png`, `mission9-reading.png`, `mission9-demo-100k.png` — itérations mission 009 (fil d'Ariane, thème sombre, densité 18 surfaces).
 
 ## Limites assumées
 

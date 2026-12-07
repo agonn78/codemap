@@ -7,6 +7,12 @@ import { Minimap } from "../components/Minimap";
 import { ZoomHud } from "../components/ZoomHud";
 import { SidePanel } from "../components/SidePanel";
 import { CodeOverlay } from "../components/CodeOverlay";
+import { MapNavigation } from "../components/MapNavigation";
+import {
+  buildBreadcrumb,
+  NavigationHistory,
+  type NavEntry,
+} from "../features/navigation/navigationHistory";
 import { ProjectDialog } from "../components/ProjectDialog";
 import type { SearchResult } from "../features/search/useSearch";
 import { useSearch } from "../features/search/useSearch";
@@ -42,6 +48,11 @@ export function App(): ReactNode {
   const [revealLine, setRevealLine] = useState<{ fileId: string; line: number } | null>(null);
   const [engine, setEngine] = useState<MapEngine | null>(null);
   const [activatedId, setActivatedId] = useState<string | null>(null);
+  const historyRef = useRef(new NavigationHistory());
+  const selectionRef = useRef<MapSelection | null>(null);
+  const historyKeyRef = useRef("");
+  const [historyFlags, setHistoryFlags] = useState({ back: false, forward: false });
+  const navTimerRef = useRef<number | null>(null);
   const [panelOpen, setPanelOpen] = useState(() => window.innerWidth > 1080);
   const [ready, setReady] = useState(false);
   const [layoutBusy, setLayoutBusy] = useState(false);
@@ -63,6 +74,10 @@ export function App(): ReactNode {
   }, [selection, workspace.displayDataset]);
 
   const dataset = workspace.renderDataset;
+  const breadcrumb = useMemo(
+    () => buildBreadcrumb(dataset, selection?.id ?? null),
+    [dataset, selection?.id],
+  );
   const mode = workspace.mode;
   const project = workspace.project;
 
@@ -77,6 +92,20 @@ export function App(): ReactNode {
     setReady(true);
     setLayoutBusy(false);
     setEngineError(null);
+    if (historyRef.current.size === 0) {
+      const snapshot = engineRef.current?.getSnapshot();
+      if (snapshot) {
+        historyRef.current.reset({
+          camera: {
+            x: snapshot.camera.x,
+            y: snapshot.camera.y,
+            zoom: snapshot.camera.zoom,
+          },
+          selectionId: null,
+        });
+        setHistoryFlags({ back: false, forward: false });
+      }
+    }
   }, []);
 
   const handleSelection = useCallback((next: MapSelection | null) => {
@@ -89,9 +118,121 @@ export function App(): ReactNode {
     setReady(true);
   }, []);
 
-  const recenter = useCallback(() => {
-    engineRef.current?.recenter();
+  useEffect(() => {
+    selectionRef.current = selection;
+  }, [selection]);
+
+  const syncHistory = useCallback(() => {
+    const history = historyRef.current;
+    setHistoryFlags({ back: history.canBack, forward: history.canForward });
   }, []);
+
+  const captureEntry = useCallback((selectionId?: string | null): NavEntry | null => {
+    const snapshot = engineRef.current?.getSnapshot();
+    if (!snapshot) return null;
+    return {
+      camera: {
+        x: snapshot.camera.x,
+        y: snapshot.camera.y,
+        zoom: snapshot.camera.zoom,
+      },
+      selectionId: selectionId === undefined ? (selectionRef.current?.id ?? null) : selectionId,
+    };
+  }, []);
+
+  const recordTarget = useCallback(
+    (
+      target: { x: number; y: number; zoom: number } | null,
+      selectionId: string | null,
+      options: { activatedId?: string | null; line?: number | null } = {},
+    ) => {
+      if (!target) return;
+      if (navTimerRef.current !== null) {
+        window.clearTimeout(navTimerRef.current);
+        navTimerRef.current = null;
+      }
+      historyRef.current.push({
+        camera: target,
+        selectionId,
+        activatedId: options.activatedId ?? null,
+        line: options.line ?? null,
+      });
+      syncHistory();
+    },
+    [syncHistory],
+  );
+
+  const navigateToNode = useCallback(
+    (id: string, line?: number) => {
+      const target = engineRef.current?.focusNode(id);
+      if (!target) return false;
+      const node = dataset?.byId.get(id);
+      const activated = node?.type === "file" ? id : null;
+      recordTarget(target, id, { activatedId: activated, line: line ?? null });
+      setActivatedId(activated);
+      setRevealLine(line !== undefined && node?.type === "file" ? { fileId: id, line } : null);
+      return true;
+    },
+    [dataset, recordTarget],
+  );
+
+  const pushHistory = useCallback(() => {
+    const entry = captureEntry();
+    if (!entry) return;
+    historyRef.current.push(entry);
+    syncHistory();
+  }, [captureEntry, syncHistory]);
+
+  /** Debounced camera recording for continuous interactions (minimap). */
+  const recordCameraSettle = useCallback(
+    (delayMs = 320) => {
+      if (navTimerRef.current !== null) window.clearTimeout(navTimerRef.current);
+      navTimerRef.current = window.setTimeout(() => {
+        navTimerRef.current = null;
+        pushHistory();
+      }, delayMs);
+    },
+    [pushHistory],
+  );
+
+  const applyHistory = useCallback((entry: NavEntry) => {
+    const target = engineRef.current;
+    if (!target) return;
+    target.setCameraState(entry.camera);
+    if (entry.selectionId) target.select(entry.selectionId);
+    else target.select(null);
+    setActivatedId(entry.activatedId ?? null);
+    setRevealLine(
+      entry.line !== undefined && entry.line !== null && entry.selectionId
+        ? { fileId: entry.selectionId, line: entry.line }
+        : null,
+    );
+  }, []);
+
+  const goBack = useCallback(() => {
+    if (navTimerRef.current !== null) {
+      window.clearTimeout(navTimerRef.current);
+      navTimerRef.current = null;
+    }
+    const entry = historyRef.current.back();
+    if (entry) applyHistory(entry);
+    syncHistory();
+  }, [applyHistory, syncHistory]);
+
+  const goForward = useCallback(() => {
+    if (navTimerRef.current !== null) {
+      window.clearTimeout(navTimerRef.current);
+      navTimerRef.current = null;
+    }
+    const entry = historyRef.current.forward();
+    if (entry) applyHistory(entry);
+    syncHistory();
+  }, [applyHistory, syncHistory]);
+
+  const recenter = useCallback(() => {
+    const target = engineRef.current?.recenter();
+    recordTarget(target ?? null, selectionRef.current?.id ?? null);
+  }, [recordTarget]);
 
   const zoomIn = useCallback(() => {
     engineRef.current?.zoomIn();
@@ -103,11 +244,13 @@ export function App(): ReactNode {
 
   const navigate = useCallback((worldX: number, worldY: number) => {
     engineRef.current?.navigateTo(worldX, worldY);
-  }, []);
+    recordCameraSettle();
+  }, [recordCameraSettle]);
 
   const focusSelected = useCallback(() => {
-    if (selection) engineRef.current?.focusNode(selection.id);
-  }, [selection]);
+    if (!selection) return;
+    navigateToNode(selection.id);
+  }, [selection, navigateToNode]);
 
   const loadDemo = useCallback(() => {
     workspace.loadDemo();
@@ -116,14 +259,56 @@ export function App(): ReactNode {
 
   const selectSearchResult = useCallback(
     (result: SearchResult) => {
-      engineRef.current?.focusNode(result.id);
-      setActivatedId(result.id);
-      if (result.line) setRevealLine({ fileId: result.id, line: result.line });
-      else setRevealLine(null);
-      if (window.innerWidth > 760) setPanelOpen(true);
+      if (!navigateToNode(result.id, result.line)) return;
+      if (window.innerWidth > 1080) setPanelOpen(true);
     },
-    [],
+    [navigateToNode],
   );
+
+  useEffect(() => {
+    const key = (workspace.project?.id ?? "demo") + ":" + workspace.openEpoch;
+    if (historyKeyRef.current === key) return;
+    historyKeyRef.current = key;
+    if (navTimerRef.current !== null) {
+      window.clearTimeout(navTimerRef.current);
+      navTimerRef.current = null;
+    }
+    historyRef.current.reset();
+    setHistoryFlags({ back: false, forward: false });
+    setActivatedId(null);
+    setRevealLine(null);
+  }, [workspace.project?.id, workspace.openEpoch]);
+
+  useEffect(() => {
+    return () => {
+      if (navTimerRef.current !== null) window.clearTimeout(navTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (!event.altKey) return;
+      const target = event.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        goBack();
+      } else if (event.key === "ArrowRight") {
+        event.preventDefault();
+        goForward();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [goBack, goForward]);
 
   useEffect(() => {
     let disposed = false;
@@ -249,11 +434,34 @@ export function App(): ReactNode {
             onSelection={handleSelection}
             onLayout={handleLayout}
             onLayoutStatus={setLayoutBusy}
-            onActivate={(next) => {
-              if (next.kind === "file") setActivatedId(next.id);
+            onActivate={(next, target) => {
+              recordTarget(target, next.id, {
+                activatedId: next.kind === "file" ? next.id : null,
+              });
+              setActivatedId(next.kind === "file" ? next.id : null);
+              setRevealLine(null);
             }}
             onError={handleError}
             onEngineReady={handleEngineReady}
+          />
+          <MapNavigation
+            items={breadcrumb}
+            canBack={historyFlags.back}
+            canForward={historyFlags.forward}
+            onBack={goBack}
+            onForward={goForward}
+            onHome={() => {
+              const target = engineRef.current?.recenter();
+              recordTarget(target ?? null, selectionRef.current?.id ?? null);
+            }}
+            onNavigate={(id) => {
+              if (id === dataset?.rootId) {
+                const target = engineRef.current?.recenter();
+                recordTarget(target ?? null, null);
+              } else {
+                navigateToNode(id);
+              }
+            }}
           />
           <CodeOverlay
             engine={engine}
@@ -265,9 +473,10 @@ export function App(): ReactNode {
             }
             panelOpen={panelOpen}
             onCloseReading={() => {
-              engineRef.current?.select(null);
+              // Keep the selection and breadcrumb; only the card closes.
               setActivatedId(null);
               setRevealLine(null);
+              document.querySelector<HTMLCanvasElement>("canvas.codemap-canvas")?.focus();
             }}
           />
           <ZoomHud
@@ -356,9 +565,10 @@ export function App(): ReactNode {
           project={project}
           mode={mode}
           onRevealLine={(fileId, line) => {
-            engineRef.current?.focusNode(fileId);
-            setActivatedId(fileId);
-            setRevealLine({ fileId, line });
+            navigateToNode(fileId, line);
+          }}
+          onReadFile={(fileId) => {
+            navigateToNode(fileId);
           }}
           backend={backend}
           onOpenProject={() => {

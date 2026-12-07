@@ -25,11 +25,14 @@ export interface CodeOverlayProps {
 export function CodeOverlay(props: CodeOverlayProps): ReactNode {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const controllerRef = useRef<CodeOverlayController | null>(null);
+  const dataset = props.dataset;
+  const identity = dataset
+    ? [dataset.source ?? "", dataset.projectId ?? "", dataset.rootId, dataset.seed ?? ""].join("|")
+    : "";
 
   useEffect(() => {
     const root = rootRef.current;
     const engine = props.engine;
-    const dataset = props.dataset;
     if (!root || !engine || !dataset) return;
     const controller = new CodeOverlayController({
       root,
@@ -53,7 +56,11 @@ export function CodeOverlay(props: CodeOverlayProps): ReactNode {
           .__codemapOverlay;
       }
     };
-  }, [props.engine, props.dataset]);
+  }, [props.engine, identity]);
+
+  useEffect(() => {
+    if (dataset) controllerRef.current?.setDataset(dataset);
+  }, [dataset]);
 
   useEffect(() => {
     controllerRef.current?.setSelected(selectionId(props.selection));
@@ -80,7 +87,6 @@ export function CodeOverlay(props: CodeOverlayProps): ReactNode {
       ref={rootRef}
       className={styles.root}
       data-testid="code-overlay"
-      aria-hidden="true"
     />
   );
 }

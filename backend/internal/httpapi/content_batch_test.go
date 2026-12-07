@@ -44,6 +44,7 @@ func TestV1BatchContent(t *testing.T) {
 			Encoding  string `json:"encoding"`
 			Binary    bool   `json:"binary"`
 			Truncated bool   `json:"truncated"`
+			Size      int64  `json:"size"`
 			Lines     int    `json:"lines"`
 			Error     string `json:"error"`
 		} `json:"items"`
@@ -63,6 +64,9 @@ func TestV1BatchContent(t *testing.T) {
 	}
 	if strings.TrimRight(response.Items[1].Content, "\n") != "package demo" {
 		t.Fatalf("tiny: %+v", response.Items[1])
+	}
+	if response.Items[2].Size == 0 {
+		t.Fatalf("binary size missing: %+v", response.Items[2])
 	}
 	if !response.Items[2].Binary || response.Items[2].Encoding != "binary" {
 		t.Fatalf("binary: %+v", response.Items[2])

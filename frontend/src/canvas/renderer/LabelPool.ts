@@ -7,6 +7,7 @@ export interface LabelStyle {
   readonly fill: number;
   readonly fontWeight: "400" | "500" | "600";
   readonly letterSpacing?: number;
+  readonly stroke?: { readonly color: number; readonly width: number };
 }
 
 const FONT_FAMILY = '"Segoe UI", "Inter", system-ui, sans-serif';
@@ -32,6 +33,7 @@ export class LabelPool {
       fontWeight: style.fontWeight,
       fill: style.fill,
       letterSpacing: style.letterSpacing ?? 0,
+      stroke: style.stroke,
     });
     this.resolution = resolution;
   }

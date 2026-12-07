@@ -119,10 +119,17 @@ func (m *Manager) DependencyGraph(ctx context.Context, focus, direction string, 
 	if snapshot == nil {
 		return intel.DependencyGraph{}, ErrNoProject
 	}
-	if focus != "" && !strings.HasPrefix(focus, "f_") {
-		// Accept a project-relative path as an alternative to a file ID.
-		if node := snapshot.ByPath[strings.TrimPrefix(focus, "./")]; node != nil && node.Type == "file" {
+	if focus != "" {
+		if !strings.HasPrefix(focus, "f_") {
+			// Accept a project-relative path as an alternative to a file ID.
+			node := snapshot.ByPath[strings.TrimPrefix(focus, "./")]
+			if node == nil || node.Type != "file" {
+				return intel.DependencyGraph{}, ErrNotFound
+			}
 			focus = node.ID
+		}
+		if snapshot.ByID[focus] == nil {
+			return intel.DependencyGraph{}, ErrNotFound
 		}
 	}
 	entries, err := m.intelStore.AllImports(ctx, snapshot.Summary.ID)

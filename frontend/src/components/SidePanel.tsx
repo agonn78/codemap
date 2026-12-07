@@ -1,4 +1,4 @@
-import { lazy, Suspense, useMemo, type ReactNode } from "react";
+import { lazy, Suspense, useMemo, useState, type ReactNode } from "react";
 import type {
   CodeMapDataset,
   CodeMapNode,
@@ -9,7 +9,7 @@ import type {
 import type { LayoutResult } from "../types/layout";
 import { fileKindCss, FILE_KIND_LABELS } from "../canvas/renderer/theme";
 import { formatBytes, formatNumber } from "../utils/format";
-import { CloseIcon, DatabaseIcon, FileIcon, FolderIcon, TargetIcon } from "./icons";
+import { CloseIcon, FileIcon, FolderIcon, TargetIcon } from "./icons";
 import { CodeIntelPanel } from "./CodeIntelPanel";
 const MetadataView = lazy(() =>
   import("./MetadataView").then((module) => ({ default: module.MetadataView })),
@@ -26,6 +26,7 @@ export interface SidePanelProps {
   readonly project: ProjectSummary | null;
   readonly mode: "demo" | "project";
   readonly onRevealLine: (fileId: string, line: number) => void;
+  readonly onReadFile: (fileId: string) => void;
   readonly backend: BackendStatus;
   readonly onOpenProject: () => void;
   readonly onClose: () => void;
@@ -93,6 +94,7 @@ export function SidePanel(props: SidePanelProps): ReactNode {
             dataset={props.dataset}
             project={props.project}
             onRevealLine={props.onRevealLine}
+            onReadFile={props.onReadFile}
             onFocus={props.onFocusSelected}
             onClear={props.onClearSelection}
           />
@@ -105,8 +107,8 @@ export function SidePanel(props: SidePanelProps): ReactNode {
           />
         )}
 
-        <section className={styles.section}>
-          <SectionTitle>Rendu</SectionTitle>
+        <details className={styles.section}>
+          <summary className={styles.sectionSummary}>Diagnostics</summary>
           <Metric label="Niveau de détail" value={props.snapshot?.lodLabel ?? "—"} />
           <Metric
             label="Fichiers visibles"
@@ -157,7 +159,7 @@ export function SidePanel(props: SidePanelProps): ReactNode {
                 : "—"
             }
           />
-        </section>
+        </details>
 
         <section className={styles.section}>
           <SectionTitle>Légende</SectionTitle>
@@ -183,47 +185,17 @@ export function SidePanel(props: SidePanelProps): ReactNode {
           <div className={styles.keys}>
             <KeyRow keys="Glisser" action="Déplacer la caméra" />
             <KeyRow keys="Molette" action="Zoomer sous le curseur" />
-            <KeyRow keys="Double-clic" action="Cadrer un élément" />
+            <KeyRow keys="Double-clic" action="Ouvrir la lecture" />
             <KeyRow keys="F" action="Recentrer la carte" />
+            <KeyRow keys="Alt+← / →" action="Vue précédente / suivante" />
+            <KeyRow keys="Ctrl+F" action="Rechercher dans le fichier" />
+            <KeyRow keys="Échap" action="Fermer la lecture" />
             <KeyRow keys="+ / −" action="Zoom avant / arrière" />
             <KeyRow keys="Flèches" action="Déplacement fin" />
             <KeyRow keys="Échap" action="Désélectionner" />
           </div>
         </section>
-
-        <section className={styles.section}>
-          <SectionTitle>Système</SectionTitle>
-          <div className={styles.system}>
-            <DatabaseIcon size={14} />
-            <div>
-              <span className={styles.systemLabel}>API locale</span>
-              <span className={styles.systemValue}>
-                {props.backend.state === "online"
-                  ? "En ligne" + (props.backend.version ? " · v" + props.backend.version : "")
-                  : props.backend.state === "checking"
-                    ? "Vérification…"
-                    : "Hors ligne — mode autonome"}
-              </span>
-            </div>
-            <span
-              className={
-                styles.statusDot +
-                " " +
-                (props.backend.state === "online" ? styles.statusOnline : styles.statusOffline)
-              }
-              aria-hidden="true"
-            />
-          </div>
-          <p className={styles.note}>
-            Le backend Go local fournit le scan en lecture seule, la lecture à la demande,
-            les préférences SQLite et les événements WebSocket.
-          </p>
-        </section>
-
-        <div className={styles.buildTag}>
-          CodeMap · moteur {props.layout?.strategy ?? "—"} · mission 002 · {props.mode}
-        </div>
-      </div>
+</div>
     </aside>
   );
 }
@@ -234,10 +206,21 @@ function SelectedDetails(props: {
   dataset: CodeMapDataset | null;
   project: ProjectSummary | null;
   onRevealLine: (fileId: string, line: number) => void;
+  onReadFile: (fileId: string) => void;
   onFocus: () => void;
   onClear: () => void;
 }): ReactNode {
   const isFolder = props.node.type === "folder";
+  const [copied, setCopied] = useState(false);
+  const copyPath = (): void => {
+    void navigator.clipboard
+      ?.writeText(props.node.path)
+      .then(() => {
+        setCopied(true);
+        window.setTimeout(() => setCopied(false), 1200);
+      })
+      .catch(() => setCopied(false));
+  };
   return (
     <section className={styles.section}>
       <div className={styles.selectionHead}>
@@ -249,7 +232,17 @@ function SelectedDetails(props: {
           <span className={styles.selectionName}>{props.node.name}</span>
         </div>
       </div>
-      <p className={styles.path}>{props.node.path || "."}</p>
+      <div className={styles.pathRow}>
+        <p className={styles.path}>{props.node.path || "."}</p>
+        <button
+          type="button"
+          className={styles.copyPath}
+          onClick={copyPath}
+          title="Copier le chemin relatif"
+        >
+          {copied ? "Copié" : "Copier"}
+        </button>
+      </div>
 
       {props.node.type === "folder" ? (
         <div className={styles.detailGrid}>
@@ -268,6 +261,16 @@ function SelectedDetails(props: {
       )}
 
       <div className={styles.actions}>
+        {props.node.type === "file" ? (
+          <button
+            type="button"
+            className={styles.readButton}
+            onClick={() => props.onReadFile(props.node.id)}
+            title="Lire le fichier dans la carte"
+          >
+            Lire
+          </button>
+        ) : null}
         <button type="button" className={styles.actionButton} onClick={props.onFocus}>
           <TargetIcon size={13} />
           Cadrer
@@ -280,7 +283,11 @@ function SelectedDetails(props: {
       {props.node.type === "file" ? (
         <>
           {props.project ? (
-            <CodeIntelPanel fileId={props.node.id} onRevealLine={props.onRevealLine} />
+            <CodeIntelPanel
+              fileId={props.node.id}
+              onRevealLine={props.onRevealLine}
+              onNavigateFile={(fileId) => props.onRevealLine(fileId, 1)}
+            />
           ) : null}
           <details className={styles.metadataDetails}>
             <summary>Métadonnées JSON</summary>

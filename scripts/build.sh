@@ -39,7 +39,7 @@ stage="$root/dist/codemap-$version-$os-$arch"
 rm -rf "$stage"
 mkdir -p "$stage/docs"
 cp "$root/dist/codemap" "$stage/"
-cp "$root/README.md" "$root/LICENSE" "$stage/"
+cp "$root/README.md" "$root/LICENSE" "$root/docs/THIRD_PARTY_NOTICES.md" "$stage/"
 cp "$root/docs/BUILD.md" "$stage/docs/"
 (cd "$root/dist" && tar -czf "codemap-$version-$os-$arch.tar.gz" "codemap-$version-$os-$arch")
 echo "archive: $root/dist/codemap-$version-$os-$arch.tar.gz"

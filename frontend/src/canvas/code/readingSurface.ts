@@ -1,9 +1,16 @@
 import { EditorState } from "@codemirror/state";
-import { EditorView, drawSelection, lineNumbers } from "@codemirror/view";
-import { defaultHighlightStyle, syntaxHighlighting } from "@codemirror/language";
+import { EditorView, drawSelection, keymap, lineNumbers } from "@codemirror/view";
+import {
+  highlightSelectionMatches,
+  openSearchPanel,
+  search,
+  searchKeymap,
+} from "@codemirror/search";
+import { syntaxHighlighting } from "@codemirror/language";
 import type { FileNode } from "../../types";
 import { languageExtension } from "./languages";
 import { editorTheme } from "./editorTheme";
+import { darkCodeHighlightStyle } from "./highlightStyle";
 import styles from "../../components/CodeOverlay.module.css";
 
 const css = (name: string): string =>
@@ -22,14 +29,21 @@ export class ReadingSurface {
   private readonly bodyEl: HTMLDivElement;
   private readonly statusEl: HTMLSpanElement;
   private readonly moreButton: HTMLButtonElement;
+  private readonly expandButton: HTMLButtonElement;
+  private expanded = false;
   private view: EditorView | null = null;
   private fileId = "";
   private pendingLine: number | null = null;
 
-  constructor(private readonly onClose: () => void) {
+  constructor(
+    private readonly onClose: () => void,
+    private readonly onLayoutChange?: () => void,
+  ) {
     this.element = document.createElement("div");
     this.element.className = css("reading");
     this.element.tabIndex = -1;
+    this.element.setAttribute("role", "dialog");
+    this.element.setAttribute("aria-modal", "false");
     this.element.addEventListener("wheel", (event) => event.stopPropagation(), {
       passive: true,
     });
@@ -46,6 +60,31 @@ export class ReadingSurface {
     this.pathEl.className = css("readingPath");
     this.badgeEl = document.createElement("span");
     this.badgeEl.className = css("badge");
+    const searchButton = document.createElement("button");
+    searchButton.type = "button";
+    searchButton.className = css("expand");
+    searchButton.textContent = "⌕";
+    searchButton.title = "Rechercher dans le fichier (Ctrl+F)";
+    searchButton.setAttribute("aria-label", "Rechercher dans le fichier");
+    searchButton.addEventListener("click", (event) => {
+      event.stopPropagation();
+      if (!this.view) return;
+      openSearchPanel(this.view);
+    });
+
+    this.expandButton = document.createElement("button");
+    this.expandButton.type = "button";
+    this.expandButton.className = css("expand");
+    this.expandButton.textContent = "⤢";
+    this.expandButton.title = "Agrandir la lecture";
+    this.expandButton.setAttribute("aria-label", "Agrandir la lecture");
+    this.expandButton.addEventListener("click", (event) => {
+      event.stopPropagation();
+      this.expanded = !this.expanded;
+      this.expandButton.textContent = this.expanded ? "⤡" : "⤢";
+      this.expandButton.title = this.expanded ? "Réduire la lecture" : "Agrandir la lecture";
+      this.onLayoutChange?.();
+    });
     const close = document.createElement("button");
     close.type = "button";
     close.className = css("close");
@@ -56,7 +95,15 @@ export class ReadingSurface {
       event.stopPropagation();
       this.onClose();
     });
-    header.append(dot, this.nameEl, this.pathEl, this.badgeEl, close);
+    header.append(
+      dot,
+      this.nameEl,
+      this.pathEl,
+      this.badgeEl,
+      searchButton,
+      this.expandButton,
+      close,
+    );
 
     this.bodyEl = document.createElement("div");
     this.bodyEl.className = css("readingBody");
@@ -76,6 +123,7 @@ export class ReadingSurface {
     this.element.addEventListener("keydown", (event) => {
       // Keep map shortcuts (zoom, arrows, Escape) out of the reading card.
       event.stopPropagation();
+      if (event.defaultPrevented) return;
       if (event.key === "Escape") {
         event.preventDefault();
         this.onClose();
@@ -87,6 +135,10 @@ export class ReadingSurface {
     return this.fileId;
   }
 
+  get isExpanded(): boolean {
+    return this.expanded;
+  }
+
   setLoadMoreHandler(handler: () => void): void {
     this.moreButton.onclick = (event) => {
       event.stopPropagation();
@@ -96,6 +148,7 @@ export class ReadingSurface {
 
   setLoading(file: FileNode): void {
     this.fileId = file.id;
+    this.element.setAttribute("aria-label", "Lecture de " + file.name);
     this.nameEl.textContent = file.name;
     this.pathEl.textContent = file.path;
     this.pathEl.title = file.path;
@@ -114,6 +167,8 @@ export class ReadingSurface {
   }
 
   setDocument(file: FileNode, content: string): void {
+    const hadFocus = this.element.contains(document.activeElement);
+    this.element.setAttribute("aria-label", "Lecture de " + file.name);
     this.fileId = file.id;
     this.nameEl.textContent = file.name;
     this.pathEl.textContent = file.path;
@@ -131,7 +186,15 @@ export class ReadingSurface {
           extensions: [
             lineNumbers(),
             drawSelection(),
-            syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+            highlightSelectionMatches(),
+            search({ top: true }),
+            keymap.of([...searchKeymap]),
+            syntaxHighlighting(darkCodeHighlightStyle, { fallback: true }),
+            EditorState.tabSize.of(2),
+            EditorView.contentAttributes.of({
+              "aria-label": file.path,
+              "aria-readonly": "true",
+            }),
             EditorState.readOnly.of(true),
             EditorView.editable.of(false),
             editorTheme,
@@ -148,6 +211,7 @@ export class ReadingSurface {
       this.revealLine(this.pendingLine);
       this.pendingLine = null;
     }
+    if (hadFocus) this.view?.focus();
   }
 
   append(content: string): void {
@@ -194,6 +258,15 @@ export class ReadingSurface {
   focus(): void {
     this.element.focus({ preventScroll: true });
     this.view?.focus();
+  }
+
+  release(): void {
+    this.destroyView();
+    this.fileId = "";
+    this.pendingLine = null;
+    this.bodyEl.replaceChildren();
+    this.statusEl.textContent = "";
+    this.moreButton.hidden = true;
   }
 
   destroy(): void {

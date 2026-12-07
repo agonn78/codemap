@@ -100,7 +100,7 @@ jobs:
           stage="dist/codemap-$version-${GOOS:-${{ matrix.goos }}}-${GOARCH:-${{ matrix.goarch }}}"
           mkdir -p "$stage/docs"
           cp dist/codemap.exe "$stage/" 2>/dev/null || cp dist/codemap "$stage/codemap"
-          cp README.md LICENSE "$stage/"
+          cp README.md LICENSE docs/THIRD_PARTY_NOTICES.md "$stage/"
           cp docs/BUILD.md "$stage/docs/"
           if [ "${{ matrix.goos }}" = "windows" ]; then
             (cd dist && 7z a "${stage}.zip" "$(basename "$stage")") || (cd dist && tar -czf "${stage}.tar.gz" "$(basename "$stage")")

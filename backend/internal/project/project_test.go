@@ -525,6 +525,57 @@ func TestContentIndexingAndIncrementalReindex(t *testing.T) {
 	}
 }
 
+func TestOpenRootedRejectsTraversal(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "inside.txt", []byte("hello"))
+	file, err := openRooted(root, "inside.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file.Close()
+	if _, err := openRooted(root, "../escape.txt"); err == nil {
+		t.Fatal("traversal accepted")
+	}
+	if _, err := openRooted(root, "/absolute.txt"); err == nil {
+		t.Fatal("absolute path accepted")
+	}
+	if _, err := openRooted(root, "missing.txt"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing file: %v", err)
+	}
+}
+
+func TestIndexRemovesStaleContentWhenFileBecomesBinary(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "notes.txt", []byte("stale needle text\n"))
+	manager, _ := newTestManager(t)
+	if _, err := manager.OpenPath(context.Background(), root, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !waitFor(t, 10*time.Second, func() bool { return manager.SearchStatus().State == "ready" }) {
+		t.Fatal("index not ready")
+	}
+	found, err := manager.SearchContent(context.Background(), "stale", searchOptionsForTest())
+	if err != nil || len(found.Results) != 1 {
+		t.Fatalf("initial search: %+v %v", found, err)
+	}
+	writeFile(t, root, "notes.txt", []byte{0x00, 0x01, 0x02, 0x03})
+	if _, err := manager.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !waitFor(t, 10*time.Second, func() bool {
+		return manager.SearchStatus().State == "ready"
+	}) {
+		t.Fatalf("index not ready after binary transition: %+v", manager.SearchStatus())
+	}
+	after, err := manager.SearchContent(context.Background(), "stale", searchOptionsForTest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after.Results) != 0 {
+		t.Fatalf("stale content still searchable: %+v", after)
+	}
+}
+
 func TestWatcherStructuralRefresh(t *testing.T) {
 	if testing.Short() {
 		t.Skip("filesystem watcher test")

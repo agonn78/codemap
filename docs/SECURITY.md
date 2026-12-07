@@ -98,3 +98,47 @@ go vet ./...
 Les tests de sécurité vivent dans `internal/project/project_test.go`
 (`TestValidateRelativeRejectsTraversalAndAbsolutePaths`,
 `TestSecureResolveAndSymlinks`) et `internal/httpapi/security_test.go`.
+## Mission 009 — durcissement
+
+- **Host allowlist** : toute requête dont le `Host` n'est pas `localhost`,
+  `127.0.0.1` ou `[::1]` est refusée (403), ce qui bloque le DNS rebinding
+  malgré l'écoute loopback.
+- **Origine** : une `Origin` non loopback est refusée (403), y compris pour les
+  POST sans corps (`/refresh`, `/index/rebuild`) qui étaient CSRF-ables.
+- **En-têtes** : CSP, `X-Content-Type-Options: nosniff`, `Referrer-Policy:
+  no-referrer`, `Cross-Origin-Opener-Policy`, `Cross-Origin-Resource-Policy`.
+  La CSP autorise `'unsafe-eval'` pour PixiJS ; tous les scripts restent servis
+  localement et aucun contenu de projet n'est exécuté comme script.
+- **Corps JSON** : `Content-Type` doit être `application/json` pour les routes
+  qui décodent un corps ; les POST simples cross-origin sont déjà bloqués par
+  l'origine.
+- **Délais serveur** : `ReadTimeout` 30 s, `WriteTimeout` 6 min (ouverture de
+  projet), `MaxHeaderBytes` 64 Kio, en plus de `ReadHeaderTimeout` et
+  `IdleTimeout`.
+- **TOCTOU symlink/jonction** : les lectures passent par `os.OpenRoot`, qui
+  ouvre le fichier via un handle racine et refuse les évasions, puis
+  `os.SameFile` vérifie que le fichier ouvert est celui inspecté.
+- **Indexeur** : métadonnées légères, envois ctx-aware (pas de goroutines
+  bloquées à l'annulation), arrêt propre, suppression des documents de recherche
+  et des symboles quand un fichier devient binaire, vide, trop gros ou illisible.
+- **Analyse** : contenu limité à 20 000 lignes, 2 000 symboles et 2 000 imports
+  par fichier ; `braceEnd` borné.
+- **Recherche** : erreurs de regex renvoyées en 400 ; filtres `folder` échappés
+  pour `LIKE` ; recherche de symboles échappée.
+- **Graphe** : `focus` borné à 256 caractères et validé ; focus inconnu → 404.
+- **Dépendances** : `docs/THIRD_PARTY_NOTICES.md` ajouté et inclus dans les
+  archives ; aucune licence GPL/AGPL. `lightningcss` (MPL-2.0) reste un outil de
+  build, non lié au runtime.
+
+### Risques résiduels
+
+- Aucune authentification : un processus local peut appeler l'API. Le modèle
+  reste « application locale mono-utilisateur ».
+- `'unsafe-eval'` est nécessaire à PixiJS ; la CSP ne protège donc pas contre
+  une exécution de script injecté si le HTML embarqué était compromis, mais
+  aucun contenu utilisateur n'est injecté comme HTML.
+- Les tests de liens symboliques Windows restent ignorés sans privilège ; la
+  protection repose sur `os.OpenRoot` + `SameFile` et les tests unitaires de
+  traversée.
+- Les journaux d'indexation peuvent contenir des chemins relatifs, jamais le
+  contenu des fichiers.

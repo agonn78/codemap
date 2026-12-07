@@ -79,12 +79,9 @@ func (m *Manager) Content(ctx context.Context, id string, offset, limit int64) (
 		readLength = size - offset
 	}
 	data := make([]byte, readLength)
-	file, err := os.Open(absolute)
+	file, err := openRooted(m.active.Summary.Root, node.Path)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, ErrNotFound
-		}
-		return nil, ErrForbidden
+		return nil, err
 	}
 	defer file.Close()
 	openedInfo, err := file.Stat()

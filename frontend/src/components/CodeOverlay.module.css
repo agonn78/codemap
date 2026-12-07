@@ -18,6 +18,7 @@
   user-select: none;
   background: #0a0f16;
   border: 1px solid #172433;
+  border-left: 3px solid var(--kind-color, #4d7ba8);
   border-radius: 3px;
   color: #c3d0df;
   contain: layout paint style;
@@ -46,8 +47,8 @@
   width: 4px;
   height: 4px;
   border-radius: 50%;
-  background: #4d7ba8;
-  opacity: 0.8;
+  background: var(--kind-color, #4d7ba8);
+  opacity: 0.95;
 }
 
 .name {
@@ -56,12 +57,13 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--mono);
-  font-size: 8.5px;
-  color: #b9c9dc;
+  font-size: 10px;
+  font-weight: 600;
+  color: #d6e4f5;
 }
 
 .surface[data-mode="snippet"] .name {
-  font-size: 8px;
+  font-size: 9px;
 }
 
 .meta {
@@ -71,10 +73,8 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--mono);
-  font-size: 7.5px;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: #55677d;
+  font-size: 8.5px;
+  color: #8493a7;
 }
 
 .body {
@@ -93,7 +93,7 @@
   font-family: var(--mono);
   font-size: var(--code-font, 9px);
   line-height: var(--code-line, 10px);
-  color: #3f4f63;
+  color: #6f8095;
   background: #080c12;
   border-right: 1px solid #101822;
 }
@@ -142,8 +142,12 @@
 }
 
 .readingName {
-  flex: 0 0 auto;
-  font-size: 11px;
+  flex: 0 1 auto;
+  max-width: 38%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
   font-weight: 600;
   color: #d6e4f5;
 }
@@ -154,8 +158,8 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--mono);
-  font-size: 8.5px;
-  color: #5f7590;
+  font-size: 9.5px;
+  color: #8fa0b5;
 }
 
 .badge {
@@ -168,6 +172,25 @@
   color: #8fb0d2;
   border: 1px solid #20364b;
   border-radius: 3px;
+}
+
+.expand {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  color: #8194ab;
+  background: none;
+  border: 0;
+  border-radius: 3px;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.expand:hover {
+  color: #eaf2fb;
+  background: #16222f;
 }
 
 .close {
@@ -233,8 +256,8 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--mono);
-  font-size: 8.5px;
-  color: #5f7590;
+  font-size: 9.5px;
+  color: #8fa0b5;
 }
 
 .moreButton {

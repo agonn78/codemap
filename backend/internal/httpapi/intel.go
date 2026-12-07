@@ -62,6 +62,10 @@ func (s *Server) handleDependencyGraph(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	focus := strings.TrimSpace(r.URL.Query().Get("focus"))
+	if len(focus) > 256 {
+		writeError(w, http.StatusBadRequest, "focus invalide")
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	graph, err := s.projects.DependencyGraph(ctx, focus, direction, depth)

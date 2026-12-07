@@ -24,7 +24,7 @@ export interface MapEngineCallbacks {
   readonly onSelection: (selection: MapSelection | null) => void;
   readonly onLayout: (layout: LayoutResult, dataset: CodeMapDataset) => void;
   readonly onLayoutStatus?: (busy: boolean) => void;
-  readonly onActivate?: (selection: MapSelection) => void;
+  readonly onActivate?: (selection: MapSelection, target: CameraStateInput) => void;
   readonly onError: (message: string) => void;
 }
 
@@ -93,6 +93,7 @@ export class MapEngine {
   private hoveredId: string | null = null;
   private selection: MapSelection | null = null;
   private layoutRequestId = 0;
+  private datasetIdentity = "";
   private readonly frameListeners = new Set<FrameListener>();
 
   constructor(
@@ -166,6 +167,16 @@ export class MapEngine {
 
   loadDataset(dataset: CodeMapDataset, options: DatasetLoadOptions = {}): void {
     if (this.destroyed) return;
+    const identity = [
+      dataset.source ?? "",
+      dataset.projectId ?? "",
+      dataset.rootId,
+      dataset.seed ?? "",
+    ].join("|");
+    if (this.datasetIdentity !== identity) {
+      this.layoutRunner.reset();
+      this.datasetIdentity = identity;
+    }
     if (!this.ready || !this.renderer) {
       this.pendingDataset = dataset;
       this.pendingOptions = options;
@@ -233,6 +244,7 @@ export class MapEngine {
     this.renderer.setSelection(nextSelection?.id ?? null);
     this.visibleFolders.length = 0;
     this.visibleFiles.length = 0;
+    this.hitScratch.length = 0;
     this.dirty = true;
     this.lastSnapshotAt = 0;
 
@@ -241,11 +253,12 @@ export class MapEngine {
     this.emitSnapshot(true);
   }
 
-  recenter(): void {
-    if (!this.layout) return;
+  recenter(): CameraStateInput | null {
+    if (!this.layout) return null;
     const target = this.camera.computeFitTarget(this.layout.bounds, 56, 2.5);
     this.animation.start(this.camera, target, 380);
     this.dirty = true;
+    return target;
   }
 
   zoomIn(): void {
@@ -263,16 +276,17 @@ export class MapEngine {
     this.dirty = true;
   }
 
-  navigateTo(worldX: number, worldY: number): void {
+  navigateTo(worldX: number, worldY: number): CameraStateInput {
     this.animation.cancel();
     this.camera.centerOn(worldX, worldY);
     this.dirty = true;
+    return { x: this.camera.x, y: this.camera.y, zoom: this.camera.zoom };
   }
 
-  focusNode(id: string): void {
-    if (!this.layout) return;
+  focusNode(id: string): CameraStateInput | null {
+    if (!this.layout) return null;
     const box = this.layout.boxes.get(id);
-    if (!box) return;
+    if (!box) return null;
 
     const selection = this.selectionFor(id, box.kind);
     this.setSelection(selection);
@@ -284,6 +298,7 @@ export class MapEngine {
     };
     this.animation.start(this.camera, target, 460);
     this.dirty = true;
+    return target;
   }
 
   select(id: string | null): void {
@@ -368,6 +383,14 @@ export class MapEngine {
     this.dataset = null;
     this.layout = null;
     this.spatialIndex = null;
+    this.pendingDataset = null;
+    this.pendingOptions = {};
+    this.visibleFiles.length = 0;
+    this.visibleFolders.length = 0;
+    this.hitScratch.length = 0;
+    this.selection = null;
+    this.hoveredId = null;
+    this.datasetIdentity = "";
     this.mounted = false;
     this.ready = false;
   }
@@ -405,7 +428,13 @@ export class MapEngine {
         files: this.visibleFiles,
         folders: this.visibleFolders,
       };
-      for (const listener of this.frameListeners) listener(frame);
+      for (const listener of this.frameListeners) {
+        try {
+          listener(frame);
+        } catch {
+          // A broken overlay must never stop the map ticker.
+        }
+      }
     }
 
     if (updated || now - this.lastSnapshotAt >= 600) {
@@ -496,8 +525,9 @@ export class MapEngine {
   private handleDoubleTap = (screen: Vec2): void => {
     const hit = this.hitTest(screen);
     if (hit) {
-      this.callbacks.onActivate?.(this.selectionFor(hit.id, hit.kind));
-      this.focusNode(hit.id);
+      const selection = this.selectionFor(hit.id, hit.kind);
+      const target = this.focusNode(hit.id);
+      if (target) this.callbacks.onActivate?.(selection, target);
       return;
     }
     this.animation.cancel();

@@ -25,6 +25,17 @@ describe("PreviewCache", () => {
     expect(cache.size).toBe(2);
   });
 
+  it("evicts when the byte budget is exceeded and accounts deletions", () => {
+    const cache = new PreviewCache(10, 200);
+    cache.set("a", entry("x".repeat(120)));
+    cache.set("b", entry("y".repeat(120)));
+    expect(cache.get("a")).toBeUndefined();
+    expect(cache.get("b")?.content.length).toBe(120);
+    cache.delete("b");
+    expect(cache.byteSize).toBe(0);
+    expect(cache.size).toBe(0);
+  });
+
   it("refreshes recency on get and replaces entries", () => {
     const cache = new PreviewCache(2);
     cache.set("a", entry("a"));

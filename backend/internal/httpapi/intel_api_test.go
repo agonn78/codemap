@@ -139,6 +139,12 @@ func main() { demo.NewServer() }
 	if code := getJSON(t, ts.URL+"/api/v1/graph/dependencies?focus=x&depth=9", &graph); code != http.StatusBadRequest {
 		t.Fatalf("invalid depth accepted: %d", code)
 	}
+	if code := getJSON(t, ts.URL+"/api/v1/graph/dependencies?focus=f_missing&depth=2", &graph); code != http.StatusNotFound {
+		t.Fatalf("unknown focus: %d", code)
+	}
+	if code := getJSON(t, ts.URL+"/api/v1/graph/dependencies?focus="+strings.Repeat("a", 300), &graph); code != http.StatusBadRequest {
+		t.Fatalf("oversized focus: %d", code)
+	}
 	if code := getJSON(t, ts.URL+"/api/v1/files/nope/symbols", &symbols); code != http.StatusNotFound {
 		t.Fatalf("unknown file: %d", code)
 	}

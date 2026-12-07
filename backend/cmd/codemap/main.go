@@ -84,7 +84,10 @@ func run() error {
 	})
 	server := &http.Server{
 		Handler:           api.Handler(),
-		ReadHeaderTimeout: 5 * time.Second,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      6 * time.Minute,
+		MaxHeaderBytes:    64 << 10,
 		IdleTimeout:       60 * time.Second,
 	}
 

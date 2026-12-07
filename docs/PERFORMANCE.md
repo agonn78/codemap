@@ -319,3 +319,56 @@ de tokenisation ; le reste est complété par des frames rAF successives.
   immédiat via `ResizeObserver` et `onFrame`.
 - Ouverture/fermeture du panneau : la carte de lecture passe de 369 à 560 px et
   reste dans la zone visible.
+
+
+## Mission 009 — qualité, mémoire et projets réels
+
+### Mémoire navigateur (après optimisations)
+
+Fenêtre 829 × 636, Chrome 158, démo chargée via l'interface, mesures
+`performance.memory`, GC forcé quand indiqué.
+
+| Scénario | Tas | DOM | Surfaces visibles |
+| --- | ---: | ---: | ---: |
+| Démo 100k, fraîche, zoom 1 | 127,6 Mo | 791 | 18 |
+| Démo 100k, 45 s de pan/zoom/sélection continus | 126,1 Mo | 1 218 | 18 |
+| Démo 100k, après GC forcé | 126,5 Mo | 1 218 | 18 |
+| Démo 500k, fraîche, zoom 1 | 458–496 Mo | 1 436–1 460 | 33 |
+
+Sur 45 s de navigation continue (2 714 frames, ~60 fps), le tas et le DOM sont
+restés plats, aucun éditeur CodeMirror orphelin, 240 prévisualisations (plafond),
+36 enfants de pool (dont 18 visibles). Les mesures de la mission 008 (292 Mo)
+incluaient des rechargements répétés de démo et le double montage StrictMode de
+développement.
+
+### Réduction de charge
+
+- Nombre de surfaces reduit de 36 à **18** dès que plus de 40 fichiers sont
+  visibles : DOM 100k 1 295 → 791 nœuds (`mission9-demo-100k.png`).
+- Caches bornés en octets (32 Mio prévisualisations) + 200 surlignages.
+- Carte de lecture détruite à la fermeture et plafonnée à 4 Mio.
+- Indexeur : métadonnées légères au lieu de copies complètes de tous les nœuds ;
+  suppression des documents obsolètes quand un fichier devient binaire/trop gros.
+- Worker de layout : cache libéré au changement de projet (`layout.reset`).
+- Pixi : purge des clés de textures de labels libérées.
+
+### Projets réels (backend isolé, index prêt)
+
+| Projet | Fichiers | Scan | Indexés | Arbre | Recherche nom | Recherche contenu | Fichier | Symbole | Dépendances | Pic RSS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| codemap | 183 | 9,6 ms | 166 | 18,4 ms | 35,5 ms | 17,2 ms | 8,2 ms | 5,4 ms | 7,2 ms | 33,6 Mo |
+| athena | 110 | 13,3 ms | 101 | 12,6 ms | 5,6 ms | 84,8 ms | 5,8 ms | 4,9 ms | 5,4 ms | 34,0 Mo |
+| had-hermes | 830 | 36,8 ms | 818 | 76,9 ms | 9,5 ms | 40,1 ms | 8,5 ms | 6,3 ms | 8,5 ms | 59,3 Mo |
+| mobile (binaires) | 1 725 | 45,2 ms | 60 | 69,1 ms | 6,1 ms | 24,9 ms | 93,1 ms | 5,4 ms | 6,6 ms | 55,1 Mo |
+
+La recherche de contenu Python (athena) est plus lente (84,8 ms) à cause du
+volume de texte indexé et de la requête large ; had-hermes reste sous 41 ms.
+Le pic RSS inclut le binaire, l'index SQLite et le cache.
+
+### Lecture et redimensionnement
+
+- 20 000 lignes : 3 blocs de 256 Kio, plafond 4 Mio, défilement complet.
+- Lignes longues : défilement horizontal (2 931 px de contenu pour 357 px).
+- Alignement DOM ↔ caméra : ≤ 0,25 px sur 36 surfaces, y compris après
+  redimensionnement 829 → 620 → 829 px.
+- Carte de lecture : police 12,5 px, thème sombre, recherche intégrée.

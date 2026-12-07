@@ -1,5 +1,6 @@
 .hud {
   position: absolute;
+  z-index: 7;
   left: 14px;
   bottom: 14px;
   display: flex;

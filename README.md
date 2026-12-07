@@ -2,7 +2,7 @@
 
 **CodeMap** cartographie un dossier réel de votre ordinateur comme une carte navigable : dossiers, fichiers, contenu et recherche, sans quitter le local. L'application est strictement en lecture seule.
 
-Missions 003 à 008 terminées : cartes de 100 000+ fichiers, recherche plein
+Missions 003 à 009 terminées : cartes de 100 000+ fichiers, recherche plein
 texte locale (FTS5), intelligence syntaxique et **code affiché directement dans
 les rectangles de la carte**, avec une surface de lecture CodeMirror intégrée.
 
@@ -17,11 +17,13 @@ les rectangles de la carte**, avec une surface de lecture CodeMirror intégrée.
 - **Exclusions** : dossiers par défaut (node_modules, .git, dist…), motifs personnalisés persistés.
 - **Contenu réel** : lecture UTF-8 dans CodeMirror 6, numéros de ligne, coloration syntaxique, sélection, recherche dans le fichier.
 - **Binaires** : détection par extension, NUL, UTF-16 ou UTF-8 invalide ; jamais interprétés comme du texte.
-- **Fichiers volumineux** : lecture par blocs de 512 Kio, aperçu plafonné à 4 Mio avec bouton **Charger la suite**.
+- **Fichiers volumineux** : lecture par blocs de 256 Kio, aperçu plafonné à 4 Mio avec bouton **Charger la suite**.
 - **Recherche** : par nom et chemin, ou dans le contenu indexé (tokens, phrase, regex), extraits et navigation à la ligne.
 - **Intelligence de code** : symboles et imports par fichier, recherche de symboles, mini-graphe de dépendances ; AST Go exact, analyse lexicale déclarée pour les autres langages.
 - **Très grandes cartes** : 100 000 à 500 000 fichiers, layout incrémental stable, calcul en Web Worker, rendu différentiel.
-- **Code dans la carte** : snippets colorés par langage dès que la tuile est lisible, numéros de ligne au zoom, surface de lecture CodeMirror avec défilement vertical/horizontal. Un double-clic ouvre la lecture ; le panneau latéral ne sert plus qu'aux métadonnées, symboles et dépendances.
+- **Code dans la carte** : snippets colorés par langage dès que la tuile est lisible, numéros de ligne au zoom, surface de lecture CodeMirror avec défilement vertical/horizontal, recherche dans le fichier et agrandissement. Un double-clic ouvre la lecture ; fermer la carte conserve la sélection.
+- **Navigation** : fil d'Ariane cliquable, historique précédent/suivant (Alt+←/→), accueil, restauration de caméra par projet.
+- **Confort** : panneau de diagnostics replié, dépendances résolues cliquables, chemin copiable, compteurs de symboles/imports plafonnés.
 - **Temps réel** : fsnotify ; une modification de fichier met à jour les métadonnées sans reconstruire la carte, une création/suppression déclenche une réconciliation ciblée et un rafraîchissement de l'arbre.
 - **Persistance SQLite** : dernier projet, projets récents, exclusions, caméra, zoom, panneau.
 - **Distribution unique** : frontend compilé embarqué dans le binaire Go via embed.FS ; un seul exécutable local, loopback uniquement.
@@ -97,7 +99,7 @@ Le détail complet est dans [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) et [doc
 
 - Racine canonisée avec filepath.EvalSymlinks et vérifiée comme dossier.
 - Aucun lien symbolique suivi pendant le scan.
-- Chaque lecture vérifie chaque composant du chemin, rejette les liens, puis compare le fichier ouvert au fichier inspecté (protection contre les remplacements).
+- Chaque lecture valide le chemin, rejette les liens, ouvre via `os.OpenRoot` (handle) et compare le fichier ouvert au fichier inspecté. L'API locale refuse un `Host` ou une `Origin` non loopback et applique une CSP.
 - L'API expose uniquement des identifiants stables ; aucun endpoint n'accepte un chemin fourni par le client.
 - Le scan est strictement en lecture seule.
 - Les fichiers binaires ne sont jamais décodés.
@@ -159,7 +161,7 @@ Détails, limites et méthodologie : [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
 - Le layout reste non incrémental : les changements structurels rechargent l'arbre et recalculent le layout, mais la caméra et la sélection sont préservées.
 - Le moteur frontend est validé à 10 000 fichiers ; le scanner backend a été mesuré sur 38 000 fichiers, sans garantie de fluidité à 100 000+.
-- La recherche porte sur les noms et chemins, pas sur le contenu.
+- La recherche porte sur les noms/chemins et, via l'index FTS5, sur le contenu texte.
 - La coloration de Terraform reste générique.
 - Le sélecteur natif Linux dépend de Zenity/KDialog.
 - Les liens durs ne sont pas distingués d'un fichier ordinaire ; les liens symboliques sont refusés.

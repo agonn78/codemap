@@ -3,11 +3,11 @@ import {
   LAYOUT_PROTOCOL_VERSION,
   datasetFromPayload,
   serializeLayout,
-  type LayoutRequestMessage,
+  type LayoutWorkerRequest,
 } from "./layoutProtocol";
 
 interface WorkerScope {
-  onmessage: ((event: MessageEvent<LayoutRequestMessage>) => void) | null;
+  onmessage: ((event: MessageEvent<LayoutWorkerRequest>) => void) | null;
   postMessage: (message: unknown) => void;
 }
 
@@ -16,7 +16,12 @@ const strategy = new IncrementalTreemapLayoutStrategy();
 
 scope.onmessage = (event) => {
   const message = event.data;
-  if (!message || message.type !== "layout.request") return;
+  if (!message) return;
+  if (message.type === "layout.reset") {
+    strategy.reset();
+    return;
+  }
+  if (message.type !== "layout.request") return;
   if (message.version !== LAYOUT_PROTOCOL_VERSION) {
     scope.postMessage({
       type: "layout.error",

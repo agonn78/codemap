@@ -6,10 +6,12 @@ import {
   fetchFileSymbols,
 } from "../services/api";
 import styles from "./CodeIntelPanel.module.css";
+import { plural } from "../utils/format";
 
 export interface CodeIntelPanelProps {
   readonly fileId: string;
   readonly onRevealLine: (fileId: string, line: number) => void;
+  readonly onNavigateFile?: (fileId: string) => void;
 }
 
 interface IntelState {
@@ -32,6 +34,13 @@ export function CodeIntelPanel(props: CodeIntelPanelProps): ReactNode {
   const [state, setState] = useState<IntelState>(EMPTY);
   const [openSymbols, setOpenSymbols] = useState(true);
   const [openDeps, setOpenDeps] = useState(true);
+  const [symbolLimit, setSymbolLimit] = useState(80);
+  const [depLimit, setDepLimit] = useState(60);
+
+  useEffect(() => {
+    setSymbolLimit(80);
+    setDepLimit(60);
+  }, [props.fileId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -90,8 +99,8 @@ export function CodeIntelPanel(props: CodeIntelPanelProps): ReactNode {
       <div className={styles.head}>
         <span className={styles.eyebrow}>Intelligence</span>
         <span className={styles.note}>
-          {state.symbols.length} symbole{state.symbols.length > 1 ? "s" : ""} ·{" "}
-          {state.dependencies.length} import{state.dependencies.length > 1 ? "s" : ""}
+          {state.symbols.length} {plural(state.symbols.length, "symbole")} ·{" "}
+          {state.dependencies.length} {plural(state.dependencies.length, "import", "imports")}
         </span>
       </div>
 
@@ -108,7 +117,7 @@ export function CodeIntelPanel(props: CodeIntelPanelProps): ReactNode {
           </button>
           {openSymbols ? (
             <ul className={styles.symbolList}>
-              {state.symbols.map((symbol, index) => (
+              {state.symbols.slice(0, symbolLimit).map((symbol, index) => (
                 <li key={symbol.name + "-" + symbol.line + "-" + index}>
                   <button
                     type="button"
@@ -127,6 +136,15 @@ export function CodeIntelPanel(props: CodeIntelPanelProps): ReactNode {
               ))}
             </ul>
           ) : null}
+          {state.symbols.length > symbolLimit ? (
+            <button
+              type="button"
+              className={styles.showMore}
+              onClick={() => setSymbolLimit((value) => value + 200)}
+            >
+              Afficher plus de symboles ({state.symbols.length - symbolLimit} restants)
+            </button>
+          ) : null}
         </>
       ) : null}
 
@@ -143,21 +161,46 @@ export function CodeIntelPanel(props: CodeIntelPanelProps): ReactNode {
           </button>
           {openDeps ? (
             <ul className={styles.depList}>
-              {state.dependencies.map((dependency, index) => (
-                <li key={dependency.specifier + "-" + dependency.line + "-" + index}>
-                  <span
-                    className={
-                      styles.dep + " " + (dependency.resolved ? styles.resolved : styles.unresolved)
-                    }
-                    title={dependencyTitle(dependency)}
-                  >
+              {state.dependencies.slice(0, depLimit).map((dependency, index) => {
+                const target = dependency.resolved ? dependency.toFileId : undefined;
+                const className =
+                  styles.dep + " " + (dependency.resolved ? styles.resolved : styles.unresolved);
+                const content = (
+                  <>
                     <span className={styles.kind}>{dependency.kind}</span>
                     <span className={styles.name}>{dependency.specifier}</span>
                     <span className={styles.line}>L{dependency.line}</span>
-                  </span>
-                </li>
-              ))}
+                  </>
+                );
+                return (
+                  <li key={dependency.specifier + "-" + dependency.line + "-" + index}>
+                    {target && props.onNavigateFile ? (
+                      <button
+                        type="button"
+                        className={className}
+                        title={dependencyTitle(dependency) + " — ouvrir sur la carte"}
+                        onClick={() => props.onNavigateFile?.(target)}
+                      >
+                        {content}
+                      </button>
+                    ) : (
+                      <span className={className} title={dependencyTitle(dependency)}>
+                        {content}
+                      </span>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
+          ) : null}
+          {state.dependencies.length > depLimit ? (
+            <button
+              type="button"
+              className={styles.showMore}
+              onClick={() => setDepLimit((value) => value + 200)}
+            >
+              Afficher plus d'imports ({state.dependencies.length - depLimit} restants)
+            </button>
           ) : null}
         </>
       ) : null}

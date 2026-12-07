@@ -3,6 +3,7 @@ package project
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -151,4 +152,26 @@ func samePath(a, b string) bool {
 
 func NodeIsFile(info os.FileInfo) bool {
 	return info.Mode().IsRegular()
+}
+
+// openRooted opens a file through an os.Root handle, which resolves paths
+// inside the canonical root with handle-based traversal protection. It closes
+// the remaining TOCTOU window of resolving a path string then opening it.
+func openRooted(root, relative string) (*os.File, error) {
+	if err := ValidateRelative(relative); err != nil {
+		return nil, err
+	}
+	rootFS, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, ErrForbidden
+	}
+	defer rootFS.Close()
+	file, err := rootFS.Open(relative)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, ErrNotFound
+		}
+		return nil, ErrForbidden
+	}
+	return file, nil
 }

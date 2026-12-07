@@ -45,6 +45,11 @@ export interface LayoutRequestMessage {
   readonly dataset: LayoutDatasetPayload;
 }
 
+export interface LayoutResetMessage {
+  readonly type: "layout.reset";
+  readonly version: number;
+}
+
 export interface LayoutResultMessage {
   readonly type: "layout.result";
   readonly version: number;
@@ -60,6 +65,7 @@ export interface LayoutErrorMessage {
 }
 
 export type LayoutWorkerMessage = LayoutResultMessage | LayoutErrorMessage;
+export type LayoutWorkerRequest = LayoutRequestMessage | LayoutResetMessage;
 
 export function toLayoutDatasetPayload(dataset: CodeMapDataset): LayoutDatasetPayload {
   return {
@@ -92,7 +98,6 @@ export function datasetFromPayload(payload: LayoutDatasetPayload): CodeMapDatase
     revision: payload.revision,
   };
 }
-
 export function serializeLayout(layout: LayoutResult): SerializedLayout {
   return {
     strategy: layout.strategy,

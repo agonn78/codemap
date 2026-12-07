@@ -102,6 +102,7 @@ func (m *Manager) BatchContent(ctx context.Context, ids []string, maxLines int) 
 			continue
 		}
 		if IsKnownBinary(target.name) || target.size == 0 {
+			item.Size = target.size
 			item.Encoding = "binary"
 			item.Binary = target.size != 0
 			if target.size == 0 {
@@ -156,12 +157,9 @@ func readTextPreview(ctx context.Context, root, relative string, limit int64, ma
 		return "", 0, false, false, ErrForbidden
 	}
 	size := info.Size()
-	file, err := os.Open(absolute)
+	file, err := openRooted(root, relative)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return "", 0, false, false, ErrNotFound
-		}
-		return "", 0, false, false, ErrForbidden
+		return "", 0, false, false, err
 	}
 	defer file.Close()
 	openedInfo, err := file.Stat()

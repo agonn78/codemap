@@ -46,4 +46,5 @@ export interface LayoutStrategyOptions {
 export interface LayoutStrategy {
   readonly name: string;
   compute(dataset: import("./codemap").CodeMapDataset): LayoutResult;
+  reset?(): void;
 }

@@ -12,13 +12,37 @@ import (
 	"github.com/codemap-dev/codemap/backend/internal/search"
 )
 
-type indexCandidate struct {
-	node *Node
+// indexFile is the lightweight metadata the indexer needs. Full Node copies
+// would multiply memory on 100k+ snapshots.
+type indexFile struct {
+	ID         string
+	Path       string
+	Name       string
+	Extension  string
+	Language   string
+	ModifiedAt string
+	Size       int64
+	MTimeNS    int64
 }
 
-type indexJob struct {
-	doc *search.Document
-	err error
+type readResult struct {
+	doc      *search.Document
+	analysis *intel.Analysis
+	err      error
+	upToDate bool
+}
+
+func indexFileFromNode(node *Node) indexFile {
+	return indexFile{
+		ID:         node.ID,
+		Path:       node.Path,
+		Name:       node.Name,
+		Extension:  node.Extension,
+		Language:   node.Language,
+		ModifiedAt: node.ModifiedAt,
+		Size:       node.Size,
+		MTimeNS:    node.MTimeNS,
+	}
 }
 
 func (m *Manager) scheduleIndex(snapshot *Snapshot) {
@@ -26,6 +50,10 @@ func (m *Manager) scheduleIndex(snapshot *Snapshot) {
 		return
 	}
 	m.indexMu.Lock()
+	if m.indexClosed {
+		m.indexMu.Unlock()
+		return
+	}
 	if m.indexCancel != nil {
 		m.indexCancel()
 	}
@@ -57,47 +85,59 @@ func (m *Manager) scheduleFileReindex(projectID, relative string) {
 	}
 	node := snapshot.ByPath[relative]
 	root := snapshot.Summary.Root
-	var copy *Node
+	var file *indexFile
 	if node != nil && node.Type == "file" {
-		copied := copyNode(node)
-		copy = &copied
+		copied := indexFileFromNode(node)
+		file = &copied
 	}
 	m.mu.RUnlock()
-	if copy == nil {
+	if file == nil {
+		return
+	}
+	m.indexMu.Lock()
+	if m.indexClosed {
+		m.indexMu.Unlock()
 		return
 	}
 	m.indexWG.Add(1)
+	m.indexMu.Unlock()
 	go func() {
 		defer m.indexWG.Done()
-		m.indexOne(context.Background(), projectID, root, copy)
+		m.indexOne(m.ctx, projectID, root, *file)
 	}()
 }
 
-func (m *Manager) indexOne(ctx context.Context, projectID, root string, node *Node) {
-	if node == nil || IsKnownBinary(node.Name) || node.Size > m.opts.IndexMaxFileBytes || node.Size == 0 {
-		_ = m.searchIndex.Delete(ctx, projectID, nodeID(node))
+func (m *Manager) indexOne(ctx context.Context, projectID, root string, file indexFile) {
+	if IsKnownBinary(file.Name) || file.Size > m.opts.IndexMaxFileBytes || file.Size == 0 {
+		_ = m.searchIndex.Delete(ctx, projectID, file.ID)
+		if m.intelStore != nil {
+			_ = m.intelStore.DeleteFile(ctx, projectID, file.ID)
+		}
 		return
 	}
-	content, binary, err := readIndexContent(root, node, m.opts.IndexMaxFileBytes)
+	content, binary, err := readIndexContent(root, file.Path, m.opts.IndexMaxFileBytes)
 	if err != nil || binary {
-		_ = m.searchIndex.Delete(ctx, projectID, nodeID(node))
+		_ = m.searchIndex.Delete(ctx, projectID, file.ID)
+		if m.intelStore != nil {
+			_ = m.intelStore.DeleteFile(ctx, projectID, file.ID)
+		}
 		return
 	}
 	_ = m.searchIndex.Upsert(ctx, search.Document{
 		ProjectID:  projectID,
-		FileID:     node.ID,
-		Path:       node.Path,
-		Name:       node.Name,
-		Extension:  node.Extension,
-		Language:   node.Language,
-		Size:       node.Size,
-		ModifiedAt: node.ModifiedAt,
-		MTimeNS:    node.MTimeNS,
+		FileID:     file.ID,
+		Path:       file.Path,
+		Name:       file.Name,
+		Extension:  file.Extension,
+		Language:   file.Language,
+		Size:       file.Size,
+		ModifiedAt: file.ModifiedAt,
+		MTimeNS:    file.MTimeNS,
 		Content:    content,
 		LineCount:  lineCount(content),
 	})
 	if m.intelStore != nil {
-		analysis := intel.Analyze(node.ID, node.Path, node.Language, content)
+		analysis := intel.Analyze(file.ID, file.Path, file.Language, content)
 		if err := m.intelStore.Replace(ctx, projectID, analysis); err != nil {
 			m.logger.Warn("index intelligence", "error", err)
 		}
@@ -112,9 +152,12 @@ func (m *Manager) indexProject(ctx context.Context, snapshot *Snapshot) {
 	}
 	projectID := snapshot.Summary.ID
 	root := snapshot.Summary.Root
-	nodes := make([]Node, 0, len(snapshot.Nodes))
+	files := make([]indexFile, 0, len(snapshot.Nodes))
 	for _, node := range snapshot.Nodes {
-		nodes = append(nodes, copyNode(node))
+		if node.Type != "file" {
+			continue
+		}
+		files = append(files, indexFileFromNode(node))
 	}
 	m.mu.RUnlock()
 
@@ -123,25 +166,22 @@ func (m *Manager) indexProject(ctx context.Context, snapshot *Snapshot) {
 	m.searchIndex.SetStatus(status)
 	m.broadcast("search.index.progress", status)
 
-	keep := make(map[string]struct{}, len(nodes))
-	candidates := make([]*Node, 0, len(nodes))
+	keep := make(map[string]struct{}, len(files))
+	candidates := make([]indexFile, 0, len(files))
 	var totalBytes int64
-	for index := range nodes {
-		node := &nodes[index]
-		if node.Type != "file" {
-			continue
-		}
-		keep[node.ID] = struct{}{}
-		if IsKnownBinary(node.Name) || node.Size == 0 || node.Size > m.opts.IndexMaxFileBytes {
+	for index := range files {
+		file := &files[index]
+		if IsKnownBinary(file.Name) || file.Size == 0 || file.Size > m.opts.IndexMaxFileBytes {
 			status.Skipped++
 			continue
 		}
-		if totalBytes+node.Size > m.opts.IndexMaxBytes {
+		if totalBytes+file.Size > m.opts.IndexMaxBytes {
 			status.Truncated = true
 			continue
 		}
-		totalBytes += node.Size
-		candidates = append(candidates, node)
+		totalBytes += file.Size
+		keep[file.ID] = struct{}{}
+		candidates = append(candidates, *file)
 	}
 	status.Total = len(candidates)
 	if _, err := m.searchIndex.Prune(ctx, projectID, keep); err != nil {
@@ -155,13 +195,7 @@ func (m *Manager) indexProject(ctx context.Context, snapshot *Snapshot) {
 	m.searchIndex.SetStatus(status)
 	m.broadcast("search.index.progress", status)
 
-	type readResult struct {
-		doc      *search.Document
-		analysis *intel.Analysis
-		err      error
-		upToDate bool
-	}
-	jobs := make(chan *Node)
+	jobs := make(chan indexFile)
 	results := make(chan readResult, 64)
 	workers := m.opts.IndexWorkers
 	if workers < 1 {
@@ -175,48 +209,58 @@ func (m *Manager) indexProject(ctx context.Context, snapshot *Snapshot) {
 		workerWG.Add(1)
 		go func() {
 			defer workerWG.Done()
-			for node := range jobs {
+			for file := range jobs {
 				select {
 				case <-ctx.Done():
 					return
 				default:
 				}
-				upToDate, checkErr := m.searchIndex.FileUpToDate(ctx, projectID, node.ID, node.Size, node.MTimeNS)
+				upToDate, checkErr := m.searchIndex.FileUpToDate(ctx, projectID, file.ID, file.Size, file.MTimeNS)
 				if checkErr == nil && upToDate {
-					results <- readResult{upToDate: true}
+					if !sendReadResult(ctx, results, readResult{upToDate: true}) {
+						return
+					}
 					continue
 				}
-				content, binary, err := readIndexContent(root, node, m.opts.IndexMaxFileBytes)
+				content, binary, err := readIndexContent(root, file.Path, m.opts.IndexMaxFileBytes)
 				if err != nil || binary {
-					results <- readResult{err: err}
+					_ = m.searchIndex.Delete(ctx, projectID, file.ID)
+					if m.intelStore != nil {
+						_ = m.intelStore.DeleteFile(ctx, projectID, file.ID)
+					}
+					if !sendReadResult(ctx, results, readResult{err: err}) {
+						return
+					}
 					continue
 				}
 				doc := &search.Document{
 					ProjectID:  projectID,
-					FileID:     node.ID,
-					Path:       node.Path,
-					Name:       node.Name,
-					Extension:  node.Extension,
-					Language:   node.Language,
-					Size:       node.Size,
-					ModifiedAt: node.ModifiedAt,
-					MTimeNS:    node.MTimeNS,
+					FileID:     file.ID,
+					Path:       file.Path,
+					Name:       file.Name,
+					Extension:  file.Extension,
+					Language:   file.Language,
+					Size:       file.Size,
+					ModifiedAt: file.ModifiedAt,
+					MTimeNS:    file.MTimeNS,
 					Content:    content,
 					LineCount:  lineCount(content),
 				}
-				analysis := intel.Analyze(node.ID, node.Path, node.Language, content)
-				results <- readResult{doc: doc, analysis: &analysis}
+				analysis := intel.Analyze(file.ID, file.Path, file.Language, content)
+				if !sendReadResult(ctx, results, readResult{doc: doc, analysis: &analysis}) {
+					return
+				}
 			}
 		}()
 	}
 
 	go func() {
 		defer close(jobs)
-		for _, node := range candidates {
+		for _, file := range candidates {
 			select {
 			case <-ctx.Done():
 				return
-			case jobs <- node:
+			case jobs <- file:
 			}
 		}
 	}()
@@ -279,6 +323,12 @@ func (m *Manager) indexProject(ctx context.Context, snapshot *Snapshot) {
 	if ctx.Err() != nil {
 		status.State = "cancelled"
 	} else {
+		m.mu.RLock()
+		current := m.active
+		m.mu.RUnlock()
+		if current != snapshot {
+			return
+		}
 		status.State = "ready"
 	}
 	status.Indexed = indexed
@@ -290,11 +340,8 @@ func (m *Manager) indexProject(ctx context.Context, snapshot *Snapshot) {
 	_ = totalBytes
 }
 
-func readIndexContent(root string, node *Node, maxBytes int64) (string, bool, error) {
-	if node == nil {
-		return "", false, ErrNotFound
-	}
-	absolute, err := SecureResolve(root, node.Path)
+func readIndexContent(root, relative string, maxBytes int64) (string, bool, error) {
+	absolute, err := SecureResolve(root, relative)
 	if err != nil {
 		return "", false, err
 	}
@@ -305,9 +352,9 @@ func readIndexContent(root string, node *Node, maxBytes int64) (string, bool, er
 	if !info.Mode().IsRegular() || info.Size() > maxBytes {
 		return "", true, nil
 	}
-	file, err := os.Open(absolute)
+	file, err := openRooted(root, relative)
 	if err != nil {
-		return "", false, ErrForbidden
+		return "", false, err
 	}
 	defer file.Close()
 	openedInfo, err := file.Stat()
@@ -341,11 +388,13 @@ func lineCount(content string) int {
 	return strings.Count(content, "\n") + 1
 }
 
-func nodeID(node *Node) string {
-	if node == nil {
-		return ""
-	}
-	return node.ID
-}
-
 // Kept as a small helper for tests and future instrumentation.
+
+func sendReadResult(ctx context.Context, results chan<- readResult, result readResult) bool {
+	select {
+	case results <- result:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}

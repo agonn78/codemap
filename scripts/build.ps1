@@ -49,6 +49,7 @@ if (-not $NoArchive) {
     Copy-Item $binary (Join-Path $stage "codemap.exe")
     Copy-Item (Join-Path $root "README.md") $stage
     Copy-Item (Join-Path $root "LICENSE") $stage
+    Copy-Item (Join-Path $root "docs/THIRD_PARTY_NOTICES.md") $stage
     New-Item -ItemType Directory -Force -Path (Join-Path $stage "docs") | Out-Null
     Copy-Item (Join-Path $root "docs/BUILD.md") (Join-Path $stage "docs")
     $zip = Join-Path $dist "codemap-$Version-windows-amd64.zip"

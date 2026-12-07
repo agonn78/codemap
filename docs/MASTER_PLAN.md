@@ -119,3 +119,26 @@ des tests avec `-race`, et `docs/SECURITY.md` décrivant le modèle de menace.
 - Validation navigateur : 100/1 000/20 000 lignes, binaire, lignes longues,
   redimensionnement, panneau, zooms rapides, 100k et 500k expérimental avec
   p95 16,7 ms et captures dans `docs/img/mission8-*.png`.
+
+## Mission 009 — qualité, mémoire et validation
+
+- Audit multi-agents : mémoire/Pixi, UX, canvas/navigation, lecteur inline,
+  backend/sécurité, QA.
+- Mémoire : purge des clés de textures Pixi, reset du cache de layout au
+  changement de projet, libération du document CodeMirror à la fermeture,
+  caches de prévisualisation bornés en octets (32 Mio), `failedAt` plafonné,
+  indexeur à métadonnées légères, suppression des documents obsolètes.
+- Mesures : 100k stable à ~126 Mo après 45 s de navigation continue ;
+  DOM 791 nœuds (18 surfaces) au lieu de 1 295 ; 500k expérimental 458–496 Mo.
+- UX : fil d'Ariane + historique immédiat (Alt+←/→), bouton Lire, panneau
+  diagnostics replié, contrastes augmentés, labels contourés, langage visible
+  sur les surfaces, densité de code réduite à 18 surfaces.
+- Lecteur : thème sombre partagé, recherche dans le fichier, agrandissement,
+  fermeture sans perte de sélection, survie au pan/zoom, plafond 4 Mio.
+- Sécurité : Host/Origin refusés hors loopback, CSP/nosniff/COOP/CORP, délais
+  serveur, `os.OpenRoot` contre les jonctions/symlinks, regex invalide en 400,
+  focus/dépenses validés, notices de licences incluses dans les archives.
+- Validation : projets réels (codemap, athena, had-hermes, mobile), captures
+  `mission9-*`, tests 64 frontend + backend, `go vet`, soak et scénarios de
+  fermeture/redimensionnement documentés.
+- Mission 010 préparée : `docs/GIT_INTEGRATION_DESIGN.md`.

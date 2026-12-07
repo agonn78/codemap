@@ -8,7 +8,7 @@ import type {
   Rect,
 } from "../../types";
 import type { FileBox, FolderBox, LayoutBox, LayoutResult } from "../../types/layout";
-import { formatBytes } from "../../utils/format";
+import { formatBytes, plural } from "../../utils/format";
 import { fitLabel } from "./labelMetrics";
 import { LabelPool } from "./LabelPool";
 import { GridLayer } from "./GridLayer";
@@ -55,7 +55,6 @@ export class MapRenderer {
 
   private chunks: RenderChunk[] = [];
   private readonly chunkByKey = new Map<string, RenderChunk>();
-  private readonly fileBoxById = new Map<string, FileBox>();
   private boxes: ReadonlyMap<string, LayoutBox> = new Map();
   private dataset: CodeMapDataset | null = null;
   private selectionId: string | null = null;
@@ -74,22 +73,22 @@ export class MapRenderer {
 
     this.folderLabels = new LabelPool(
       this.labelLayer,
-      { font: "folder", fontSize: 12, fill: LABEL_PRIMARY, fontWeight: "600" },
+      { font: "folder", fontSize: 12, fill: LABEL_PRIMARY, fontWeight: "600", stroke: { color: 0x0b0e13, width: 3 } },
       TEXT_RESOLUTION,
     );
     this.folderMeta = new LabelPool(
       this.labelLayer,
-      { font: "meta", fontSize: 10, fill: LABEL_SECONDARY, fontWeight: "400" },
+      { font: "meta", fontSize: 10, fill: LABEL_SECONDARY, fontWeight: "400", stroke: { color: 0x0b0e13, width: 3 } },
       TEXT_RESOLUTION,
     );
     this.fileLabels = new LabelPool(
       this.labelLayer,
-      { font: "file", fontSize: 11, fill: LABEL_PRIMARY, fontWeight: "500" },
+      { font: "file", fontSize: 11, fill: LABEL_PRIMARY, fontWeight: "500", stroke: { color: 0x0b0e13, width: 3 } },
       TEXT_RESOLUTION,
     );
     this.fileMeta = new LabelPool(
       this.labelLayer,
-      { font: "meta", fontSize: 10, fill: LABEL_SECONDARY, fontWeight: "400" },
+      { font: "meta", fontSize: 10, fill: LABEL_SECONDARY, fontWeight: "400", stroke: { color: 0x0b0e13, width: 3 } },
       TEXT_RESOLUTION,
     );
   }
@@ -114,6 +113,7 @@ export class MapRenderer {
       this.hoverId = null;
       this.buildFolders(layout.folders);
       this.buildFiles(layout.files);
+      this.pruneTextTextureKeys();
       return;
     }
 
@@ -131,6 +131,7 @@ export class MapRenderer {
     if (affectedChunks.size > 0) {
       this.rebuildChunks(affectedChunks, layout.files);
     }
+    this.pruneTextTextureKeys();
   }
 
   private collectAffectedChunks(
@@ -143,7 +144,8 @@ export class MapRenderer {
 
     for (const file of layout.files) {
       nextFileIds.add(file.id);
-      const previous = this.fileBoxById.get(file.id);
+      const previousBox = this.boxes.get(file.id);
+      const previous = previousBox?.kind === "file" ? previousBox : undefined;
       const previousKind = this.dataset?.byId.get(file.id);
       const nextKind = dataset.byId.get(file.id);
       const kindChanged =
@@ -162,17 +164,34 @@ export class MapRenderer {
         affected.add(chunkKey(file));
       }
     }
-    for (const [id, previous] of this.fileBoxById) {
-      if (!nextFileIds.has(id)) {
-        changedFiles += 1;
-        affected.add(chunkKey(previous));
-      }
+    for (const [id, previous] of this.boxes) {
+      if (previous.kind !== "file" || nextFileIds.has(id)) continue;
+      changedFiles += 1;
+      affected.add(chunkKey(previous));
     }
 
     if (changedFiles > Math.max(4_000, layout.files.length * 0.5)) {
       return null;
     }
     return affected;
+  }
+
+  private frameCount = 0;
+
+  /**
+   * Pixi keeps a key for every distinct label string ever rendered, even after
+   * the texture is returned to the pool. Pruning null entries keeps this table
+   * bounded during long sessions.
+   */
+  private pruneTextTextureKeys(): void {
+    const system = (this.app.renderer as unknown as {
+      canvasText?: { _activeTextures?: Record<string, unknown> };
+    }).canvasText;
+    const textures = system?._activeTextures;
+    if (!textures) return;
+    for (const key of Object.keys(textures)) {
+      if (textures[key] === null) delete textures[key];
+    }
   }
 
   update(
@@ -213,6 +232,8 @@ export class MapRenderer {
 
     this.updateLabels(camera, profile, visibleFolders, visibleFiles);
     this.drawOverlay(camera);
+    this.frameCount += 1;
+    if (this.frameCount % 600 === 0) this.pruneTextTextureKeys();
     return { chunksVisible };
   }
 
@@ -264,7 +285,6 @@ export class MapRenderer {
     this.fileLayer.removeChildren().forEach((child) => child.destroy({ children: true }));
     this.chunks = [];
     this.chunkByKey.clear();
-    this.fileBoxById.clear();
   }
 
   private buildFolders(folders: readonly FolderBox[]): void {
@@ -315,7 +335,6 @@ export class MapRenderer {
   private buildFiles(files: readonly FileBox[]): void {
     const buckets = new Map<string, FileBox[]>();
     for (const file of files) {
-      this.fileBoxById.set(file.id, file);
       const key = chunkKey(file);
       const bucket = buckets.get(key);
       if (bucket) bucket.push(file);
@@ -350,8 +369,6 @@ export class MapRenderer {
       this.chunkByKey.set(key, chunk);
     }
     this.chunks = [...this.chunkByKey.values()];
-    this.fileBoxById.clear();
-    for (const file of files) this.fileBoxById.set(file.id, file);
   }
 
   private createChunk(key: string, chunkFiles: FileBox[]): RenderChunk {
@@ -623,7 +640,9 @@ export class MapRenderer {
 function folderMetaLabel(folder: FolderNode): string {
   return (
     folder.stats.files.toLocaleString("fr-FR") +
-    " fichiers · " +
+    " " +
+    plural(folder.stats.files, "fichier") +
+    " · " +
     formatBytes(folder.stats.totalBytes)
   );
 }

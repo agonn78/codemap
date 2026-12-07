@@ -1,6 +1,7 @@
 package localnet
 
 import (
+	"net"
 	"net/url"
 	"strings"
 )
@@ -16,7 +17,20 @@ func AllowedOrigin(origin string) bool {
 	if err != nil {
 		return false
 	}
-	switch strings.ToLower(parsed.Hostname()) {
+	return loopbackHost(parsed.Hostname())
+}
+
+// AllowedHost rejects DNS-rebinding requests whose Host header is not local.
+func AllowedHost(hostport string) bool {
+	host := hostport
+	if parsed, _, err := net.SplitHostPort(hostport); err == nil {
+		host = parsed
+	}
+	return loopbackHost(host)
+}
+
+func loopbackHost(host string) bool {
+	switch strings.ToLower(strings.Trim(host, "[]")) {
 	case "localhost", "127.0.0.1", "::1":
 		return true
 	default:

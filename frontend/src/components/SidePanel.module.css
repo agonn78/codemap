@@ -478,3 +478,73 @@
 .metadataDetails > div {
   margin-top: 7px;
 }
+
+.pathRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pathRow .path {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.copyPath {
+  flex: 0 0 auto;
+  height: 20px;
+  padding: 0 6px;
+  color: #6f849e;
+  background: #101721;
+  border: 1px solid #1c2937;
+  border-radius: 3px;
+  font-size: 8.5px;
+  cursor: pointer;
+}
+
+.copyPath:hover {
+  color: #d6e4f5;
+  border-color: #2a4563;
+}
+
+.sectionSummary {
+  cursor: pointer;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #94a3b8;
+  list-style: none;
+}
+
+.sectionSummary::-webkit-details-marker {
+  display: none;
+}
+
+.sectionSummary::before {
+  content: "›";
+  display: inline-block;
+  width: 10px;
+  color: #6f8095;
+  transition: transform 120ms ease;
+}
+
+details[open] > .sectionSummary::before {
+  transform: rotate(90deg);
+}
+
+.readButton {
+  height: 27px;
+  padding: 0 12px;
+  color: #0b1017;
+  background: var(--accent);
+  border: 0;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.readButton:hover {
+  background: #a6c8ff;
+}

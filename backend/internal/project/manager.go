@@ -46,6 +46,7 @@ type Manager struct {
 	indexMu     sync.Mutex
 	indexCancel context.CancelFunc
 	indexWG     sync.WaitGroup
+	indexClosed bool
 
 	scanMu   sync.Mutex
 	mu       sync.RWMutex
@@ -139,7 +140,9 @@ func (m *Manager) Close() {
 	m.watcher = nil
 	m.mu.Unlock()
 
+	m.cancel()
 	m.indexMu.Lock()
+	m.indexClosed = true
 	if m.indexCancel != nil {
 		m.indexCancel()
 		m.indexCancel = nil
@@ -159,7 +162,6 @@ func (m *Manager) Close() {
 	}
 	m.pending = make(map[string]string)
 	m.eventsMu.Unlock()
-	m.cancel()
 	if activeWatcher != nil {
 		activeWatcher.Close()
 	}

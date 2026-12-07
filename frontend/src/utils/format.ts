@@ -17,3 +17,8 @@ export function formatBytes(bytes: number): string {
 export function formatNumber(value: number): string {
   return value.toLocaleString("fr-FR");
 }
+
+/** French plural helper: plural(1,"fichier") => "1 fichier". */
+export function plural(count: number, singular: string, pluralForm?: string): string {
+  return count > 1 ? (pluralForm ?? singular + "s") : singular;
+}

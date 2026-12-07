@@ -7,6 +7,7 @@ import { PreviewCache, type PreviewEntry } from "./previewCache";
 import { ReadingSurface } from "./readingSurface";
 import { fetchBatchContent, fetchFileContent } from "../../services/api";
 import { demoCodeFor } from "../../features/demo/demoCode";
+import { fileKindCss } from "../renderer/theme";
 import styles from "../../components/CodeOverlay.module.css";
 
 const css = (name: string): string =>
@@ -17,6 +18,7 @@ const PREVIEW_LINES = 48;
 const BATCH_SIZE = 24;
 const RETRY_MS = 6_000;
 const CHUNK_BYTES = 256 * 1024;
+const MAX_READ_BYTES = 4 * 1024 * 1024;
 const HIGHLIGHT_CACHE = 200;
 
 interface Surface {
@@ -61,11 +63,13 @@ export class CodeOverlayController {
   private readonly failedAt = new Map<string, number>();
   private readonly disposers: (() => void)[] = [];
   private readonly demo: boolean;
+  private dataset: CodeMapDataset;
   private reading: ReadingSurface | null = null;
   private readingNode: FileNode | null = null;
   private readingToken = 0;
   private nextOffset: number | null = null;
   private loadingMore = false;
+  private loadedBytes = 0;
   private lastFrame: MapFrame | null = null;
   private timer: number | null = null;
   private disposed = false;
@@ -84,6 +88,7 @@ export class CodeOverlayController {
   private renderBudget = 8;
   private needsFill = false;
   private fillScheduled = false;
+  private fillFrame: number | null = null;
   private readonly onKeyDown = (event: KeyboardEvent): void => {
     if (event.key === "Escape" && this.reading) {
       event.preventDefault();
@@ -93,6 +98,7 @@ export class CodeOverlayController {
 
   constructor(private readonly options: CodeOverlayOptions) {
     this.demo = options.dataset.source === "demo";
+    this.dataset = options.dataset;
     this.selectedId = options.selectedId;
     this.activatedId = options.activatedId;
   }
@@ -100,6 +106,19 @@ export class CodeOverlayController {
   start(): void {
     this.disposers.push(this.options.engine.onFrame((frame) => this.update(frame)));
     document.addEventListener("keydown", this.onKeyDown);
+  }
+
+  /** Updates node metadata after a refresh without dropping the reading view. */
+  setDataset(dataset: CodeMapDataset): void {
+    if (this.dataset === dataset) return;
+    this.dataset = dataset;
+    this.cache.clear();
+    this.highlights.clear();
+    this.failedAt.clear();
+    if (this.readingNode && !dataset.byId.has(this.readingNode.id)) {
+      this.closeReading(false);
+    }
+    this.refresh();
   }
 
   setSelected(id: string | null): void {
@@ -141,6 +160,10 @@ export class CodeOverlayController {
     if (this.timer !== null) {
       window.clearTimeout(this.timer);
       this.timer = null;
+    }
+    if (this.fillFrame !== null) {
+      cancelAnimationFrame(this.fillFrame);
+      this.fillFrame = null;
     }
     this.reading?.destroy();
     this.reading = null;
@@ -201,10 +224,11 @@ export class CodeOverlayController {
     const camera = frame.camera;
     const expandedId =
       this.activatedId && this.activatedId === this.selectedId ? this.activatedId : null;
+    const cap = frame.files.length > 40 ? 18 : MAX_SURFACES;
     let tiles = selectCodeTiles(frame.files, camera, {
       selectedId: this.selectedId,
       expandedId,
-      maxSurfaces: MAX_SURFACES + 1,
+      maxSurfaces: cap + 1,
     });
 
     if (this.dismissedId) {
@@ -224,13 +248,14 @@ export class CodeOverlayController {
     const staticStarted = performance.now();
     this.renderBudget = 3;
     this.needsFill = false;
-    this.renderStatic(staticTiles.slice(0, MAX_SURFACES));
+    this.renderStatic(staticTiles.slice(0, cap));
     this.staticMs = performance.now() - staticStarted;
     this.renderReading(readingTile);
     if (this.needsFill && !this.fillScheduled) {
       this.fillScheduled = true;
-      requestAnimationFrame(() => {
+      this.fillFrame = requestAnimationFrame(() => {
         this.fillScheduled = false;
+        this.fillFrame = null;
         this.refresh();
       });
     }
@@ -238,6 +263,12 @@ export class CodeOverlayController {
 
   private renderReading(tile: CodeTile | null): void {
     if (!tile) {
+      const keepOpen =
+        this.reading &&
+        this.readingNode &&
+        this.selectedId === this.readingNode.id &&
+        this.reading.element.style.display !== "none";
+      if (keepOpen) return;
       if (this.reading) this.closeReading(false);
       return;
     }
@@ -259,7 +290,10 @@ export class CodeOverlayController {
 
   private ensureReading(): ReadingSurface {
     if (this.reading) return this.reading;
-    const reading = new ReadingSurface(() => this.closeReading(true));
+    const reading = new ReadingSurface(
+      () => this.closeReading(true),
+      () => this.refresh(),
+    );
     reading.setLoadMoreHandler(() => void this.loadMore());
     this.options.root.append(reading.element);
     this.reading = reading;
@@ -269,6 +303,7 @@ export class CodeOverlayController {
   private openReading(node: FileNode): void {
     const reading = this.ensureReading();
     this.readingNode = node;
+    this.loadedBytes = 0;
     if (this.demo) {
       reading.setDocument(node, demoCodeFor(node));
       this.nextOffset = null;
@@ -278,6 +313,7 @@ export class CodeOverlayController {
     }
     this.nextOffset = null;
     this.loadingMore = false;
+    this.loadedBytes = 0;
     reading.setLoading(node);
     reading.focus();
     const token = ++this.readingToken;
@@ -296,8 +332,10 @@ export class CodeOverlayController {
           return;
         }
         reading.setDocument(node, response.content);
+        this.loadedBytes = response.content.length;
         this.nextOffset = response.nextOffset ?? null;
-        this.updateStatus(response.truncated);
+        if (this.loadedBytes >= MAX_READ_BYTES) this.nextOffset = null;
+        this.updateStatus(response.truncated && this.loadedBytes < MAX_READ_BYTES);
       })
       .catch((error: unknown) => {
         if (this.disposed || token !== this.readingToken) return;
@@ -309,6 +347,11 @@ export class CodeOverlayController {
     const node = this.readingNode;
     const reading = this.reading;
     if (!node || !reading || this.nextOffset === null || this.loadingMore) return;
+    if (this.loadedBytes >= MAX_READ_BYTES) {
+      this.nextOffset = null;
+      this.updateStatus(false);
+      return;
+    }
     const offset = this.nextOffset;
     this.loadingMore = true;
     reading.setLoadingMore(true);
@@ -316,10 +359,14 @@ export class CodeOverlayController {
     fetchFileContent(node.id, offset, CHUNK_BYTES)
       .then((response) => {
         if (this.disposed || token !== this.readingToken) return;
-        if (!response.binary && response.content) reading.append(response.content);
+        if (!response.binary && response.content) {
+          reading.append(response.content);
+          this.loadedBytes += response.content.length;
+        }
         this.nextOffset = response.nextOffset ?? null;
+        if (this.loadedBytes >= MAX_READ_BYTES) this.nextOffset = null;
         this.loadingMore = false;
-        this.updateStatus(response.truncated);
+        this.updateStatus(response.truncated && this.loadedBytes < MAX_READ_BYTES);
       })
       .catch(() => {
         if (this.disposed || token !== this.readingToken) return;
@@ -332,7 +379,11 @@ export class CodeOverlayController {
     const reading = this.reading;
     if (!reading) return;
     const lines = reading.lineCount();
-    const suffix = truncated ? " · aperçu partiel" : " · fichier complet";
+    const suffix = truncated
+      ? " · aperçu partiel"
+      : this.demo
+        ? " · démonstration"
+        : " · fichier complet";
     reading.setStatus(lines.toLocaleString("fr-FR") + " lignes" + suffix, truncated);
   }
 
@@ -342,16 +393,27 @@ export class CodeOverlayController {
     const vw = this.options.root.clientWidth || 1;
     const vh = this.options.root.clientHeight || 1;
     const usableW = Math.max(240, vw - this.insetRight);
-    const maxW = Math.max(280, Math.min(usableW - 24, Math.round(usableW * 0.86)));
-    const maxH = Math.max(240, Math.min(vh - 24, Math.round(vh * 0.82)));
+    const topInset = 48;
+    const bottomInset = vh > 520 ? 74 : 18;
+    const ratio = reading.isExpanded ? 0.96 : 0.82;
+    const margin = reading.isExpanded ? 8 : 12;
+    const maxW = Math.max(280, Math.min(usableW - margin * 2, Math.round(usableW * ratio)));
+    const maxH = Math.max(
+      180,
+      Math.min(vh - topInset - bottomInset, Math.round((vh - topInset - bottomInset) * ratio)),
+    );
     const width = clamp(Math.max(tile.width, 560), 280, maxW);
-    const height = clamp(Math.max(tile.height, 380), 220, maxH);
+    const height = clamp(Math.max(tile.height, 380), 200, maxH);
     const x = clamp(
       tile.x + tile.width / 2 - width / 2,
-      12,
-      Math.max(12, usableW - width - 12),
+      margin,
+      Math.max(margin, usableW - width - margin),
     );
-    const y = clamp(tile.y + tile.height / 2 - height / 2, 12, Math.max(12, vh - height - 12));
+    const y = clamp(
+      tile.y + tile.height / 2 - height / 2,
+      topInset,
+      Math.max(topInset, vh - bottomInset - height),
+    );
     reading.element.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0)`;
     reading.element.style.width = width + "px";
     reading.element.style.height = height + "px";
@@ -364,15 +426,30 @@ export class CodeOverlayController {
       this.reading.element.style.display = "none";
       this.options.onReadingChange?.(false);
     }
+    // Free the document and the EditorView when the reading card is closed.
+    this.reading?.release();
+    this.readingNode = null;
+    this.nextOffset = null;
     if (notify) this.options.onCloseReading();
   }
 
   private renderStatic(tiles: readonly CodeTile[]): void {
     this.ensureSurfaceCount(tiles.length);
+    const assignment = new Map<Surface, CodeTile>();
+    const used = new Set<Surface>();
+    for (const tile of tiles) {
+      let surface = this.surfaces.find(
+        (candidate) => !used.has(candidate) && candidate.fileId === tile.id,
+      );
+      if (!surface) surface = this.surfaces.find((candidate) => !used.has(candidate));
+      if (!surface) break;
+      used.add(surface);
+      assignment.set(surface, tile);
+    }
     for (let index = 0; index < this.surfaces.length; index++) {
       const surface = this.surfaces[index];
       if (!surface) continue;
-      const tile = tiles[index];
+      const tile = assignment.get(surface);
       if (!tile) {
         if (surface.visible) {
           surface.el.style.display = "none";
@@ -389,7 +466,7 @@ export class CodeOverlayController {
       }
       if (!surface.visible) {
         surface.visible = true;
-        surface.el.style.display = "block";
+        surface.el.style.display = "flex";
       }
       if (surface.mode !== tile.plan.mode) {
         surface.mode = tile.plan.mode;
@@ -444,6 +521,7 @@ export class CodeOverlayController {
       surface.nameEl.title = node.path;
       surface.metaEl.textContent = node.language || "";
       surface.el.dataset.fileId = node.id;
+      surface.el.style.setProperty("--kind-color", fileKindCss(node.kind));
     }
 
     let preview = this.cache.get(node.id);
@@ -558,6 +636,8 @@ export class CodeOverlayController {
     body.className = css("body");
     const gutterEl = document.createElement("div");
     gutterEl.className = css("gutter");
+    el.setAttribute("aria-hidden", "true");
+    el.setAttribute("aria-hidden", "true");
     const codeEl = document.createElement("pre");
     codeEl.className = css("code");
     codeEl.setAttribute("translate", "no");
@@ -585,7 +665,7 @@ export class CodeOverlayController {
   }
 
   private nodeFor(id: string): FileNode | null {
-    const node = this.options.dataset.byId.get(id);
+    const node = this.dataset.byId.get(id);
     return node && node.type === "file" ? node : null;
   }
 
@@ -593,6 +673,10 @@ export class CodeOverlayController {
     if (this.cache.get(id) || this.pending.has(id)) return;
     const failed = this.failedAt.get(id);
     if (failed !== undefined && performance.now() - failed < RETRY_MS) return;
+    if (this.failedAt.size > 2048) {
+      const oldest = this.failedAt.keys().next();
+      if (!oldest.done) this.failedAt.delete(oldest.value);
+    }
     this.pending.add(id);
     this.scheduleFlush();
   }

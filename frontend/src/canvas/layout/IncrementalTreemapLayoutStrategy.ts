@@ -43,6 +43,11 @@ export class IncrementalTreemapLayoutStrategy implements LayoutStrategy {
     this.fullStrategy = new TreemapLayoutStrategy(options);
   }
 
+  /** Releases the retained dataset/layout when the project changes. */
+  reset(): void {
+    this.cache = null;
+  }
+
   compute(dataset: CodeMapDataset): LayoutResult {
     const startedAt = performance.now();
     const projectKey = [

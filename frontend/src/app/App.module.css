@@ -26,7 +26,8 @@
 
 .mapBadge {
   position: absolute;
-  top: 12px;
+  z-index: 6;
+  top: 48px;
   left: 14px;
   display: flex;
   align-items: center;

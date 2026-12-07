@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { SearchResult, SearchState } from "../features/search/useSearch";
 import { FolderIcon, GridIcon, PanelIcon, TargetIcon } from "./icons";
+import { plural } from "../utils/format";
 import { SearchBar } from "./SearchBar";
 import styles from "./TopBar.module.css";
 
@@ -39,8 +40,8 @@ export function TopBar(props: TopBarProps): ReactNode {
         />
         <span className={styles.projectName}>{props.projectName}</span>
         <span className={styles.projectMeta}>
-          {props.fileCount.toLocaleString("fr-FR")} fichiers ·{" "}
-          {props.folderCount.toLocaleString("fr-FR")} dossiers
+          {props.fileCount.toLocaleString("fr-FR")} {plural(props.fileCount, "fichier")} ·{" "}
+          {props.folderCount.toLocaleString("fr-FR")} {plural(props.folderCount, "dossier")}
         </span>
         <span className={styles.modeTag}>{props.mode === "project" ? "réel" : "démo"}</span>
       </div>
@@ -71,7 +72,7 @@ export function TopBar(props: TopBarProps): ReactNode {
           className={styles.primaryAction}
           onClick={props.onLoadDemo}
           disabled={props.busy}
-          title="Charger le jeu de démonstration de 10 000 fichiers"
+          title={"Charger la démonstration de " + props.demoFileCount.toLocaleString("fr-FR") + " fichiers"}
         >
           <span className={styles.demoDot} aria-hidden="true" />
           {props.busy

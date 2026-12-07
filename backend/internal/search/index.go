@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -17,6 +18,8 @@ import (
 
 	_ "modernc.org/sqlite"
 )
+
+var ErrInvalid = errors.New("invalid search query")
 
 const (
 	DefaultLimit      = 50
@@ -428,7 +431,7 @@ func (i *Index) searchRegex(ctx context.Context, projectID, pattern string, opti
 	}
 	expression, err := regexp.Compile(pattern)
 	if err != nil {
-		return nil, fmt.Errorf("invalid regular expression: %w", err)
+		return nil, fmt.Errorf("%w: invalid regular expression: %v", ErrInvalid, err)
 	}
 	where := []string{"d.project_id = ?"}
 	args := []any{projectID}
@@ -503,10 +506,17 @@ func appendFilters(where *[]string, args *[]any, options Options) {
 	if options.Folder != "" {
 		folder := strings.Trim(strings.ReplaceAll(options.Folder, "\\", "/"), "/")
 		if folder != "" {
-			*where = append(*where, "(d.path = ? OR d.path LIKE ?)")
-			*args = append(*args, folder, folder+"/%")
+			*where = append(*where, "(d.path = ? OR d.path LIKE ? ESCAPE '\\')")
+			*args = append(*args, folder, escapeLike(folder)+"/%")
 		}
 	}
+}
+
+func escapeLike(value string) string {
+	value = strings.ReplaceAll(value, "\\", "\\\\")
+	value = strings.ReplaceAll(value, "%", "\\%")
+	value = strings.ReplaceAll(value, "_", "\\_")
+	return value
 }
 
 func ftsQuery(query string) string {

@@ -70,6 +70,15 @@
 - [x] Validation navigateur 100/1 000/20 000 lignes, binaire, lignes longues,
       redimensionnement, 100k et 500k expérimental, captures et mesures.
 
+## Mission 009 — qualité produit, mémoire et validation réelle (terminée)
+
+- [x] Audit multi-agents (mémoire, UX, canvas, lecteur, backend, QA).
+- [x] Mémoire : purge des textures Pixi, reset du cache worker, libération CodeMirror, caches bornés en octets, indexeur allégé.
+- [x] UX : fil d'Ariane, historique, bouton Lire, panneau dé-dashboardisé, contrastes et labels contourés, densité de code réduite.
+- [x] Lecteur : thème sombre, recherche, agrandissement, survie au pan/zoom, plafond 4 Mio.
+- [x] Sécurité : Host/Origin, CSP, délais, os.OpenRoot, index obsolète supprimé, notices de licences.
+- [x] Validation navigateur, soak 45 s, projets réels, captures et documentation.
+
 ## Exploration avancée (suite)
 
 - Recherche dans le contenu, index local sans cloud.
