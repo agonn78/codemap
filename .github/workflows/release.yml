@@ -1,0 +1,307 @@
+name: release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag existant à valider (vX.Y.Z). Laisser vide pour un dry-run depuis le commit courant ; aucune Release ne sera publiée.'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    timeout-minutes: 30
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      commit: ${{ steps.meta.outputs.commit }}
+      build_date: ${{ steps.meta.outputs.build_date }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - name: Validate tag
+        id: meta
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -z "$INPUT_TAG" ]; then
+            # Test de la chaîne sans tag : version de dry-run explicite,
+            # jamais publiée car le job publish exige un push de tag.
+            tag="dry-run"
+            version="0.0.0-dryrun.$(git rev-parse --short HEAD)"
+            commit="$(git rev-parse HEAD)"
+          else
+            if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+              tag="$INPUT_TAG"
+            else
+              tag="$REF_NAME"
+            fi
+            if [ "${#tag}" -gt 64 ] || ! [[ "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+              echo "release: tag must match vX.Y.Z (max 64 chars), got '$tag'" >&2
+              exit 1
+            fi
+            version="${tag#v}"
+            git fetch --no-tags origin main
+            commit="$(git rev-parse --verify "refs/tags/${tag}^{commit}")"
+            if [ "$commit" != "$(git rev-parse HEAD)" ]; then
+              echo "release: checked out commit is not the tag commit" >&2
+              exit 1
+            fi
+            if ! git merge-base --is-ancestor "$commit" origin/main; then
+              echo "release: tag $tag is not reachable from main" >&2
+              exit 1
+            fi
+            if [ "$EVENT_NAME" = "push" ] && gh release view "$tag" >/dev/null 2>&1; then
+              echo "release: $tag already has a GitHub Release" >&2
+              exit 1
+            fi
+          fi
+          {
+            echo "tag=$tag"
+            echo "version=$version"
+            echo "commit=$commit"
+            echo "build_date=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Frontend install and tests
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          npm run build
+      - name: Restore embed placeholder
+        shell: bash
+        run: touch backend/internal/webui/dist/.keep
+      - name: Go tests and vet
+        working-directory: backend
+        run: |
+          go test -count=1 ./...
+          go vet ./...
+      - name: Go race tests
+        working-directory: backend
+        env:
+          CGO_ENABLED: "1"
+        run: go test -race -count=1 ./...
+
+  build:
+    needs: validate
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            goos: linux
+            goarch: amd64
+          - runner: windows-latest
+            goos: windows
+            goarch: amd64
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.validate.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build UI
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+      - name: Restore embed placeholder
+        shell: bash
+        run: touch backend/internal/webui/dist/.keep
+      - name: Build binary
+        working-directory: backend
+        shell: bash
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: "0"
+          VERSION: ${{ needs.validate.outputs.version }}
+          COMMIT: ${{ needs.validate.outputs.commit }}
+          BUILD_DATE: ${{ needs.validate.outputs.build_date }}
+        run: |
+          mkdir -p ../dist
+          if [ "$GOOS" = "windows" ]; then name="codemap.exe"; else name="codemap"; fi
+          go build -trimpath -buildvcs=false \
+            -ldflags "-s -w \
+              -X github.com/codemap-dev/codemap/backend/internal/config.Version=$VERSION \
+              -X github.com/codemap-dev/codemap/backend/internal/config.Commit=$COMMIT \
+              -X github.com/codemap-dev/codemap/backend/internal/config.BuildDate=$BUILD_DATE" \
+            -o "../dist/$name" ./cmd/codemap
+      - name: Smoke test
+        shell: bash
+        env:
+          EXPECTED_VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          if [ "${{ matrix.goos }}" = "windows" ]; then binary="dist/codemap.exe"; else binary="dist/codemap"; fi
+          bash scripts/smoke-test.sh "$binary" "$EXPECTED_VERSION"
+      - name: Package archive
+        working-directory: backend
+        shell: bash
+        env:
+          TARGET_OS: ${{ matrix.goos }}
+          TARGET_ARCH: ${{ matrix.goarch }}
+          VERSION: ${{ needs.validate.outputs.version }}
+          COMMIT: ${{ needs.validate.outputs.commit }}
+          BUILD_DATE: ${{ needs.validate.outputs.build_date }}
+        run: |
+          binary="codemap"
+          if [ "$TARGET_OS" = "windows" ]; then binary="codemap.exe"; fi
+          go run ./cmd/releasepack \
+            -root .. -binary "../dist/$binary" -outdir ../dist \
+            -os "$TARGET_OS" -arch "$TARGET_ARCH" \
+            -version "$VERSION" -commit "$COMMIT" -build-date "$BUILD_DATE"
+          ls -l ../dist
+      - name: Verify Linux archive
+        if: matrix.goos == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          tar -tzf dist/codemap-linux-amd64.tar.gz | grep -qx 'codemap-linux-amd64/codemap'
+          tar -tzf dist/codemap-linux-amd64.tar.gz | grep -qx 'codemap-linux-amd64/README.md'
+          tar -tzf dist/codemap-linux-amd64.tar.gz | grep -qx 'codemap-linux-amd64/INSTALLATION.md'
+          tar -tzf dist/codemap-linux-amd64.tar.gz | grep -qx 'codemap-linux-amd64/VERSION'
+          (cd dist && sha256sum -c codemap-linux-amd64.tar.gz.sha256)
+      - name: Verify Windows archive
+        if: matrix.goos == 'windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = Get-Item 'dist/codemap-windows-amd64.zip'
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $archive = [System.IO.Compression.ZipFile]::OpenRead($zip.FullName)
+          try {
+            $names = @($archive.Entries | ForEach-Object { $_.FullName })
+            foreach ($expected in @(
+              'codemap-windows-amd64/codemap.exe',
+              'codemap-windows-amd64/README.md',
+              'codemap-windows-amd64/LICENSE',
+              'codemap-windows-amd64/INSTALLATION.md',
+              'codemap-windows-amd64/VERSION',
+              'codemap-windows-amd64/docs/INSTALLATION.md'
+            )) {
+              if ($names -notcontains $expected) { throw "missing archive entry: $expected" }
+            }
+            if ($names | Where-Object { $_ -like '*\*' }) { throw 'ZIP entries must use forward slashes' }
+          } finally {
+            $archive.Dispose()
+          }
+          $sidecar = ((Get-Content "$($zip.FullName).sha256" -Raw) -split '\s+')[0]
+          $actual = (Get-FileHash $zip.FullName -Algorithm SHA256).Hash.ToLower()
+          if ($sidecar -ne $actual) { throw 'SHA256 sidecar does not match the archive' }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+            dist/*.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [validate, build]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.validate.outputs.tag }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist
+      - name: Verify assets and checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          archives="$(find dist -maxdepth 1 -type f \( -name '*.zip' -o -name '*.tar.gz' \) | wc -l)"
+          if [ "$archives" -ne 2 ]; then
+            echo "release: expected 2 archives, found $archives" >&2
+            find dist -maxdepth 2 -type f >&2
+            exit 1
+          fi
+          cat dist/*.sha256 > dist/SHA256SUMS
+          (cd dist && sha256sum -c SHA256SUMS)
+      - name: Generate release notes
+        shell: bash
+        env:
+          TAG: ${{ needs.validate.outputs.tag }}
+          BUILD_DATE: ${{ needs.validate.outputs.build_date }}
+        run: bash scripts/release-notes.sh "$TAG" RELEASE_NOTES.md
+      - name: Create draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.validate.outputs.tag }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          gh release create "$TAG" \
+            dist/*.zip dist/*.tar.gz dist/SHA256SUMS \
+            --draft \
+            --title "CodeMap v$VERSION" \
+            --notes-file RELEASE_NOTES.md \
+            --verify-tag
+          count="$(gh release view "$TAG" --json assets --jq '.assets | length')"
+          if [ "$count" -ne 3 ]; then
+            echo "release: expected 3 assets (2 archives + SHA256SUMS), found $count" >&2
+            exit 1
+          fi
+          gh release view "$TAG" --json assets --jq '.assets[].name'
+      - name: Publish release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.validate.outputs.tag }}
+        run: gh release edit "$TAG" --draft=false

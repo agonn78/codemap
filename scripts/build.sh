@@ -6,10 +6,12 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 version="${1:-}"
 if [ -z "$version" ]; then
-  version="$(git -C "$root" describe --tags --always --dirty 2>/dev/null || echo 0.2.0)"
+  version="$(git -C "$root" describe --tags --always --dirty 2>/dev/null || echo dev)"
 fi
-# Keep archive/stage names filesystem-safe (tags or branch names may contain /).
-version="$(printf '%s' "$version" | tr -c 'A-Za-z0-9._-' '-')"
+# Keep metadata filesystem-safe (tags or branch names may contain /).
+version="$(printf '%s' "$version" | tr -c 'A-Za-z0-9._+-' '-')"
+commit="$(git -C "$root" rev-parse HEAD 2>/dev/null || echo unknown)"
+build_date="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 os="$(uname -s | tr '[:upper:]' '[:lower:]')"
 case "$os" in
@@ -24,7 +26,7 @@ case "$arch" in
   *) echo "unsupported architecture: $arch" >&2; exit 1 ;;
 esac
 
-echo "CodeMap $version ($os/$arch)"
+echo "CodeMap $version ($os/$arch, $commit)"
 (cd "$root/frontend" && npm ci)
 (cd "$root/frontend" && npm run build)
 mkdir -p "$root/backend/internal/webui/dist"
@@ -34,15 +36,9 @@ if [ ! -f "$root/backend/internal/webui/dist/index.html" ]; then
 fi
 
 mkdir -p "$root/dist"
-(cd "$root/backend" && go build -trimpath \
-  -ldflags "-s -w -X github.com/codemap-dev/codemap/backend/internal/config.Version=$version" \
+(cd "$root/backend" && CGO_ENABLED=0 go build -trimpath -buildvcs=false \
+  -ldflags "-s -w -X github.com/codemap-dev/codemap/backend/internal/config.Version=$version -X github.com/codemap-dev/codemap/backend/internal/config.Commit=$commit -X github.com/codemap-dev/codemap/backend/internal/config.BuildDate=$build_date" \
   -o "$root/dist/codemap" ./cmd/codemap)
-
-stage="$root/dist/codemap-$version-$os-$arch"
-rm -rf "$stage"
-mkdir -p "$stage/docs"
-cp "$root/dist/codemap" "$stage/"
-cp "$root/README.md" "$root/LICENSE" "$root/docs/THIRD_PARTY_NOTICES.md" "$stage/"
-cp "$root/docs/BUILD.md" "$stage/docs/"
-(cd "$root/dist" && tar -czf "codemap-$version-$os-$arch.tar.gz" "codemap-$version-$os-$arch")
-echo "archive: $root/dist/codemap-$version-$os-$arch.tar.gz"
+(cd "$root/backend" && go run ./cmd/releasepack \
+  -root .. -binary "$root/dist/codemap" -outdir "$root/dist" \
+  -os "$os" -arch "$arch" -version "$version" -commit "$commit" -build-date "$build_date")

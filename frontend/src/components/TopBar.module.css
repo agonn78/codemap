@@ -35,6 +35,16 @@
   color: var(--text);
 }
 
+.version {
+  padding: 1px 4px;
+  font-family: var(--mono);
+  font-size: 8.5px;
+  color: #6f8095;
+  background: #111923;
+  border: 1px solid #1d2937;
+  border-radius: 2px;
+}
+
 .divider {
   width: 1px;
   height: 22px;

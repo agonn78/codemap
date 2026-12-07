@@ -17,6 +17,8 @@ import type {
 export interface HealthResponse {
   readonly status: string;
   readonly version: string;
+  readonly commit?: string;
+  readonly buildDate?: string;
   readonly capabilities?: readonly string[];
 }
 

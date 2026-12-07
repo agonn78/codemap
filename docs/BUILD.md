@@ -16,7 +16,7 @@ Windows (PowerShell 7 `pwsh`, ou `powershell.exe -File` avec Windows PowerShell)
 
 ~~~powershell
 pwsh -File scripts/build.ps1
-pwsh -File scripts/build.ps1 -Version 0.2.0
+pwsh -File scripts/build.ps1 -Version v0.1.0
 pwsh -File scripts/build.ps1 -SkipFrontend -NoArchive
 ~~~
 
@@ -24,16 +24,20 @@ Linux/macOS :
 
 ~~~bash
 ./scripts/build.sh
-./scripts/build.sh 0.2.0
+./scripts/build.sh v0.1.0
 ~~~
 
 Les scripts :
 
 1. construisent l'interface (`npm ci`, puis `npm run build`) ;
 2. restaurent `backend/internal/webui/dist/.keep` (Vite vide le dossier) ;
-3. compilent `backend/cmd/codemap` avec `-trimpath` et `-ldflags "-s -w -X ...Version=..."` ;
-4. produisent `dist/codemap[-.exe]` et une archive portable contenant le binaire,
-   `README.md`, `LICENSE`, `docs/THIRD_PARTY_NOTICES.md` et `docs/BUILD.md`.
+3. compilent `backend/cmd/codemap` avec `-trimpath`, `-buildvcs=false` et
+   `-ldflags` (version, commit, date de compilation) ;
+4. produisent `dist/codemap[-.exe]`, puis une archive portable via
+   `backend/cmd/releasepack` : `codemap-windows-amd64.zip` ou
+   `codemap-linux-amd64.tar.gz`, avec le binaire, `README.md`, `LICENSE`,
+   `THIRD_PARTY_NOTICES.md`, `INSTALLATION.md` et `VERSION`, plus un fichier
+   `.sha256`.
 
 L'interface est embarquée via `embed.FS` : le binaire est autonome, écoute
 uniquement sur la loopback et ne nécessite aucun serveur web externe.
@@ -95,24 +99,33 @@ Le projet n'utilise pas cgo. Exemple Linux depuis Windows :
 $env:GOOS='linux'; $env:GOARCH='amd64'; $env:CGO_ENABLED='0'
 cd backend
 New-Item -ItemType Directory -Force -Path ../dist | Out-Null
-go build -trimpath -o ../dist/codemap-linux-amd64 ./cmd/codemap
+go build -trimpath -buildvcs=false -o ../dist/codemap-linux-amd64 ./cmd/codemap
+Remove-Item Env:GOOS,Env:GOARCH,Env:CGO_ENABLED   # releasepack doit tourner sur l'hôte
+go run ./cmd/releasepack -root .. -binary ../dist/codemap-linux-amd64 -outdir ../dist \
+  -os linux -arch amd64 -version dev -commit unknown -build-date unknown
 ~~~
 
 L'interface doit avoir été construite avant, car elle est embarquée.
 
-## CI
+## CI et Release
 
-`.github/workflows/ci.yml` (push sur `main`, pull requests et tags `v*`) :
+Deux workflows séparés :
 
-- frontend installé et testé, puis **interface compilée avant les tests Go**
-  (le test d'intégration `internal/webui` exige `dist/index.html`) ;
-- `go test ./...`, `go vet ./...` et `go test -race ./...` (Linux) sur
-  Windows, Linux et macOS ;
-- build et archives pour linux/amd64, linux/arm64, windows/amd64 et darwin/arm64,
-  avec le binaire, `README.md`, `LICENSE`, `docs/THIRD_PARTY_NOTICES.md` et
-  `docs/BUILD.md` ;
-- version issue de `git describe --tags --always` (tag sur un build de tag, hash sinon), identique aux scripts locaux ;
-- artefacts téléchargeables, sans publication automatique.
+- **CI** (`.github/workflows/ci.yml`) : pull requests, `main` et branches de
+  développement. Il installe et teste le frontend, **compile l'interface avant
+  les tests Go** (le test `internal/webui` exige `dist/index.html`), exécute
+  `go test -count=1`, `go vet` et `go test -race` (Linux), puis compile
+  linux/amd64, linux/arm64, windows/amd64, darwin/arm64 et darwin/amd64. Les
+  cibles natives (linux/amd64, windows/amd64) sont réellement démarrées et
+  vérifiées ; les cibles croisées sont seulement compilées. Aucune publication.
+- **Release** (`.github/workflows/release.yml`) : tag `vX.Y.Z` uniquement
+  (ou dispatch manuel en dry-run). Il revalide le tag, exécute les tests,
+  construit **windows/amd64** et **linux/amd64**, vérifie leur démarrage,
+  produit les archives et `SHA256SUMS`, puis publie une GitHub Release. Voir
+  `docs/RELEASE.md`.
+
+Le mode manuel de Release ne publie jamais : seul un push de tag peut créer une
+Release réelle.
 
 ## Installeurs natifs (non produits ici)
 
@@ -130,6 +143,15 @@ l'artefact supporté reste l'archive portable.
 
 ## Versionnement
 
-`internal/config.Version` est une variable, remplacée à la compilation. Sans
-`-Version`, le script utilise `git describe --tags --always --dirty`. Ne pas
-publier un binaire dont la version est vide ou `dirty` sans le mentionner.
+Le tag Git `vX.Y.Z` est la source de vérité d'une release. Le workflow injecte
+`internal/config.Version` (sans le `v`), `Commit` et `BuildDate` via
+`-ldflags -X`. `GET /api/health` et la barre supérieure de l'interface
+exposent la version ; chaque archive contient un fichier `VERSION`.
+
+Sans tag, les scripts utilisent `git describe --tags --always --dirty` et
+produisent une version de développement (hash, éventuellement `-dirty`). Ne pas
+publier une telle archive comme release stable.
+
+Sémantique : `0.x.0` avant stabilité, `0.1.0` première version distribuable,
+`0.2.0` fonctionnalité significative, `0.1.1` correctif, `1.0.0` stable.
+Ne jamais inventer un numéro de version pour une release : créer un tag.

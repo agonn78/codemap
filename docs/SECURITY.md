@@ -147,3 +147,21 @@ Les tests de sécurité vivent dans `internal/project/project_test.go`
   traversée.
 - Les journaux d'indexation peuvent contenir des chemins relatifs, jamais le
   contenu des fichiers.
+
+## Publication des binaires
+
+- La CI ne dispose que de `contents: read`. Seul le job de publication de
+  `.github/workflows/release.yml` reçoit `contents: write`, après validation
+  du tag et des tests.
+- Seul `GITHUB_TOKEN` est utilisé ; aucun token personnel n'est stocké.
+- Un tag `vX.Y.Z` doit être atteignable depuis `main` ; le workflow vérifie le
+  commit exact et refuse une Release déjà existante.
+- Les archives sont construites par un outil local (`backend/cmd/releasepack`)
+  à partir d'une liste blanche de fichiers ; aucun source, `node_modules`,
+  fichier temporaire ou secret n'est inclus.
+- Un fichier `SHA256SUMS` est généré et vérifié avant publication.
+- Aucune publication depuis une pull request ; pas de `pull_request_target`.
+- Les actions sont épinglées par SHA.
+- La signature Authenticode/macOS, la signature GPG/cosign et les attestations
+  de provenance ne sont pas implémentées. Voir `docs/RELEASE.md` pour les
+  évolutions possibles et la nécessité d'une gestion de clés maintenable.

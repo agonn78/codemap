@@ -9,8 +9,16 @@ import (
 	"strings"
 )
 
-// Version is overridden at build time via -ldflags -X.
-var Version = "0.2.0"
+// Release metadata is overridden at build time via -ldflags -X:
+//
+//	-X github.com/codemap-dev/codemap/backend/internal/config.Version=v1.2.3
+//	-X github.com/codemap-dev/codemap/backend/internal/config.Commit=<sha>
+//	-X github.com/codemap-dev/codemap/backend/internal/config.BuildDate=...
+var (
+	Version   = "dev"
+	Commit    = "unknown"
+	BuildDate = "unknown"
+)
 
 type Config struct {
 	Addr            string
@@ -22,6 +30,8 @@ type Config struct {
 	MaxContentBytes int64
 	OpenBrowser     bool
 	Resume          bool
+	Commit          string
+	BuildDate       string
 }
 
 func Parse(args []string) (Config, error) {
@@ -33,7 +43,7 @@ func Parse(args []string) (Config, error) {
 		return Config{}, err
 	}
 
-	var cfg Config
+	cfg := Config{Commit: Commit, BuildDate: BuildDate}
 	fs.StringVar(&cfg.Addr, "addr", "127.0.0.1:8080", "local HTTP listen address (loopback only)")
 	fs.StringVar(&cfg.DataPath, "data", defaultData, "SQLite database path")
 	fs.StringVar(&cfg.Root, "root", "", "folder to open at startup (trusted local path)")

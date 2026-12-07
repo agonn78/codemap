@@ -77,6 +77,20 @@
 - [x] Archivage corrigé (`dist/dist`), `dist/` créé, refs de PR assainies, `go vet` ajouté, checkouts sans credentials persistés.
 - [x] Rapport : `docs/MISSION_009_1_CI.md`.
 
+## Mission 010 — Git Intelligence (design uniquement)
+
+- [x] Design documenté : `docs/GIT_INTEGRATION_DESIGN.md`.
+- [ ] Détection du dépôt, statut porcelain v2, diff borné, rendu carte.
+- [ ] Aucun endpoint ni code Git n'est implémenté à ce jour.
+
+## Mission 011 — Release engineering (infrastructure posée, pas de tag publié)
+
+- [x] Workflows séparés CI / Release, builds natifs Windows/Linux et smoke tests.
+- [x] Archives portables, métadonnées version/commit/date, `SHA256SUMS`.
+- [x] Release GitHub en brouillon puis publication, notes générées, dry-run manuel.
+- [x] Documentation `docs/RELEASE.md`, `docs/INSTALLATION.md`, `README.md`.
+- [ ] Créer le premier tag `v0.1.0` et publier une Release (hors mission).
+
 ## Mission 009 — qualité produit, mémoire et validation réelle (terminée)
 
 - [x] Audit multi-agents (mémoire, UX, canvas, lecteur, backend, QA).

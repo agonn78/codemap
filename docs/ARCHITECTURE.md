@@ -157,7 +157,7 @@ cmd/codemap/main.go
 
 | Méthode | Route | Rôle |
 | --- | --- | --- |
-| GET | /api/health | état, version, uptime, clients WebSocket |
+| GET | /api/health | état, version, commit, date de compilation, uptime, clients WebSocket |
 | GET | /api/preferences | objet clé/valeur JSON |
 | PUT | /api/preferences | fusion, corps limité à 64 Kio et 64 clés |
 | GET | /ws | handshake WebSocket, hello, événements fs.event |

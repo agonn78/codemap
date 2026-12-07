@@ -2,12 +2,23 @@ name: ci
 
 on:
   push:
-    branches: [main]
-    tags: ['v*']
+    branches:
+      - main
+      - dev
+      - develop
+      - 'feature/**'
+      - 'fix/**'
+      - 'chore/**'
+      - 'release/**'
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
@@ -18,14 +29,14 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: npm
@@ -64,34 +75,41 @@ jobs:
 
   build:
     needs: test
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          - runner: ubuntu-latest
             goos: linux
             goarch: amd64
-          - os: ubuntu-latest
+            smoke: true
+          - runner: ubuntu-latest
             goos: linux
             goarch: arm64
-          - os: windows-latest
+            smoke: false
+          - runner: windows-latest
             goos: windows
             goarch: amd64
-          - os: macos-latest
+            smoke: true
+          - runner: macos-latest
             goos: darwin
             goarch: arm64
-    runs-on: ${{ matrix.os }}
+            smoke: false
+          - runner: macos-latest
+            goos: darwin
+            goarch: amd64
+            smoke: false
+    runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-          fetch-depth: 0
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: npm
@@ -104,6 +122,14 @@ jobs:
       - name: Restore embed placeholder
         shell: bash
         run: touch backend/internal/webui/dist/.keep
+      - name: Metadata
+        shell: bash
+        run: |
+          version="$(git describe --tags --always 2>/dev/null || echo dev)"
+          version="$(printf '%s' "$version" | tr -c 'A-Za-z0-9._-' '-')"
+          echo "CODEMAP_VERSION=$version" >> "$GITHUB_ENV"
+          echo "CODEMAP_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          echo "CODEMAP_BUILD_DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
       - name: Build binary
         working-directory: backend
         shell: bash
@@ -112,39 +138,37 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: "0"
         run: |
-          version="$(git describe --tags --always 2>/dev/null || echo 0.2.0)"
-          version="$(printf '%s' "$version" | tr -c 'A-Za-z0-9._-' '-')"
           mkdir -p ../dist
           if [ "$GOOS" = "windows" ]; then name="codemap.exe"; else name="codemap"; fi
-          go build -trimpath -ldflags "-s -w -X github.com/codemap-dev/codemap/backend/internal/config.Version=$version" -o "../dist/$name" ./cmd/codemap
-      - name: Package archive
+          echo "CODEMAP_BINARY=$name" >> "$GITHUB_ENV"
+          go build -trimpath -buildvcs=false \
+            -ldflags "-s -w \
+              -X github.com/codemap-dev/codemap/backend/internal/config.Version=$CODEMAP_VERSION \
+              -X github.com/codemap-dev/codemap/backend/internal/config.Commit=$CODEMAP_COMMIT \
+              -X github.com/codemap-dev/codemap/backend/internal/config.BuildDate=$CODEMAP_BUILD_DATE" \
+            -o "../dist/$name" ./cmd/codemap
+      - name: Smoke test
+        if: matrix.smoke
         shell: bash
+        run: bash scripts/smoke-test.sh "dist/${{ matrix.goos == 'windows' && 'codemap.exe' || 'codemap' }}" "$CODEMAP_VERSION"
+      - name: Package archive
+        working-directory: backend
+        shell: bash
+        env:
+          TARGET_OS: ${{ matrix.goos }}
+          TARGET_ARCH: ${{ matrix.goarch }}
         run: |
-          version="$(git describe --tags --always 2>/dev/null || echo 0.2.0)"
-          version="$(printf '%s' "$version" | tr -c 'A-Za-z0-9._-' '-')"
-          name="codemap-$version-${{ matrix.goos }}-${{ matrix.goarch }}"
-          stage="dist/$name"
-          rm -rf "$stage"
-          rm -f "dist/$name.zip" "dist/$name.tar.gz"
-          mkdir -p "$stage/docs"
-          if [ "${{ matrix.goos }}" = "windows" ]; then
-            cp dist/codemap.exe "$stage/codemap.exe"
-          else
-            cp dist/codemap "$stage/codemap"
-          fi
-          cp README.md LICENSE docs/THIRD_PARTY_NOTICES.md "$stage/"
-          cp docs/BUILD.md "$stage/docs/"
-          # Run inside dist/ and use only the archive base name: passing the
-          # dist/... stage path to tar would write dist/dist/... and fail.
-          if [ "${{ matrix.goos }}" = "windows" ]; then
-            (cd dist && 7z a "$name.zip" "$name") || (cd dist && tar -czf "$name.tar.gz" "$name")
-          else
-            (cd dist && tar -czf "$name.tar.gz" "$name")
-          fi
-      - uses: actions/upload-artifact@v4
+          go run ./cmd/releasepack \
+            -root .. -binary "../dist/$CODEMAP_BINARY" -outdir ../dist \
+            -os "$TARGET_OS" -arch "$TARGET_ARCH" \
+            -version "$CODEMAP_VERSION" -commit "$CODEMAP_COMMIT" -build-date "$CODEMAP_BUILD_DATE"
+          ls -l ../dist
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: codemap-${{ matrix.goos }}-${{ matrix.goarch }}
+          name: ci-codemap-${{ matrix.goos }}-${{ matrix.goarch }}
           path: |
             dist/*.zip
             dist/*.tar.gz
+            dist/*.sha256
           if-no-files-found: error
+          retention-days: 7

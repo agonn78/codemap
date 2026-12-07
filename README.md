@@ -2,7 +2,7 @@
 
 **CodeMap** cartographie un dossier réel de votre ordinateur comme une carte navigable : dossiers, fichiers, contenu et recherche, sans quitter le local. L'application est strictement en lecture seule.
 
-Missions 003 à 009 terminées : cartes de 100 000+ fichiers, recherche plein
+Missions 003 à 009.1 terminées : cartes de 100 000+ fichiers, recherche plein
 texte locale (FTS5), intelligence syntaxique et **code affiché directement dans
 les rectangles de la carte**, avec une surface de lecture CodeMirror intégrée.
 
@@ -31,9 +31,25 @@ les rectangles de la carte**, avec une surface de lecture CodeMirror intégrée.
 La démonstration reste disponible via **Démo 10 000** ; le paramètre
 `?demo=500000` charge une carte de stress.
 
-## Démarrage
+## Télécharger et installer
 
-Prérequis : **Node.js 22.12+**, **npm 10+**, **Go 1.27+**.
+Les versions distribuables sont publiées dans les **GitHub Releases** :
+
+- **Windows AMD64** : `codemap-windows-amd64.zip` ;
+- **Linux AMD64** : `codemap-linux-amd64.tar.gz` ;
+- `SHA256SUMS` pour vérifier les archives.
+
+Télécharger la dernière version depuis
+[Releases](https://github.com/agonn78/codemap/releases), vérifier l'empreinte,
+puis suivre [docs/INSTALLATION.md](docs/INSTALLATION.md). Les binaires sont
+portables, non signés et sans mise à jour automatique. Linux ARM64 et macOS sont
+compilés par la CI mais ne sont pas publiés (pas de validation native macOS ni
+de notarisation).
+
+## Démarrer depuis les sources
+
+Prérequis : **Node.js 22.12+**, **npm 10+**, **Go 1.27+**. Pour la publication,
+voir [docs/RELEASE.md](docs/RELEASE.md).
 
 ### Exécutable unique (recommandé)
 
@@ -117,7 +133,7 @@ Les motifs personnalisés s'ajoutent aux règles par défaut, un par ligne, depu
 
 | Méthode | Route | Rôle |
 | --- | --- | --- |
-| GET | /api/health | état, version, projet actif |
+| GET | /api/health | état, version, commit, date de compilation, projet actif |
 | GET | /api/v1/projects | projets récents + projet actif |
 | POST | /api/v1/projects/pick | sélecteur natif, retourne un jeton |
 | POST | /api/v1/projects/open | ouverture par jeton ou identifiant |
@@ -155,26 +171,40 @@ Mesures locales (Intel Core Ultra 5 125U, 31,5 Go, Windows 11, Chrome 158) :
 - démonstration 10 000 fichiers : placement ~25–60 ms, navigation ~95 images/s, p95 frame 16,7 ms ;
 - projet réel **codemap** (114 fichiers, 35 dossiers) : scan ~5–9 ms, ouverture instantanée ;
 - grand dossier réel (**37 992 fichiers**, 4 066 dossiers, 2,2 Go) : scan **~715 ms**, page de 2 000 nœuds ~488 ms, recherche ~30 ms ;
-- contenu : blocs de 512 Kio, 4 Mio maximum côté interface, CodeMirror chargé à la demande.
+- contenu : blocs de 256 Kio, plafond de 4 Mio côté interface (512 Kio maximum par requête API), CodeMirror chargé à la demande.
 
 Détails, limites et méthodologie : [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
 ## Limites connues
 
-- Le layout reste non incrémental : les changements structurels rechargent l'arbre et recalculent le layout, mais la caméra et la sélection sont préservées.
-- Le moteur frontend est validé à 10 000 fichiers ; le scanner backend a été mesuré sur 38 000 fichiers, sans garantie de fluidité à 100 000+.
-- La recherche porte sur les noms/chemins et, via l'index FTS5, sur le contenu texte.
-- La coloration de Terraform reste générique.
-- Le sélecteur natif Linux dépend de Zenity/KDialog.
-- Les liens durs ne sont pas distingués d'un fichier ordinaire ; les liens symboliques sont refusés.
-- Le tri des fichiers dépend de la locale uniquement dans la recherche locale de démonstration, pas dans le layout.
+- **500 000 fichiers** reste expérimental ; les mesures de mémoire après la
+  réduction finale des surfaces ne sont pas rejouées.
+- **macOS** : le sélecteur de dossier natif n'est pas implémenté ; utiliser
+  `--root` ou un projet récent. Aucun binaire macOS n'est publié (non notarié).
+- **Linux ARM64, macOS ARM64/AMD64** : compilés en CI mais non exécutés sur un
+  runner natif, donc non publiés.
+- Binaires **non signés** : SmartScreen peut demander une confirmation ; pas de
+  mise à jour automatique.
+- **Pas d'authentification** : serveur loopback, mono-utilisateur ; ne pas
+  l'exposer sur le réseau.
+- L'index FTS local peut contenir des extraits de fichiers sensibles ; il est
+  reconstructible et ne quitte jamais la machine.
+- Coloration Terraform générique ; liens durs indistinguables d'un fichier
+  ordinaire ; liens symboliques refusés.
+- Le sélecteur Linux dépend de Zenity/KDialog.
+- Le tri local de la démonstration dépend de la locale, pas le layout.
 
 ## Documentation
 
+- [Installation](docs/INSTALLATION.md)
+- [Publication et releases](docs/RELEASE.md)
+- [Build](docs/BUILD.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [API](docs/API.md)
+- [Sécurité](docs/SECURITY.md)
 - [Roadmap](docs/ROADMAP.md)
 - [Performances](docs/PERFORMANCE.md)
+- [Licences tierces](docs/THIRD_PARTY_NOTICES.md)
 
 ## Licence
 

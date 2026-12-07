@@ -1,5 +1,5 @@
 # CodeMap portable build (Windows).
-# Usage: pwsh -File scripts/build.ps1 [-Version 0.2.0] [-SkipFrontend] [-NoArchive]
+# Usage: pwsh -File scripts/build.ps1 [-Version vX.Y.Z] [-SkipFrontend] [-NoArchive]
 param(
     [string]$Version = "",
     [switch]$SkipFrontend,
@@ -13,14 +13,21 @@ if (-not $Version) {
     try {
         $Version = (git -C $root describe --tags --always --dirty 2>$null).Trim()
     } catch {
-        $Version = "0.2.0"
+        $Version = "dev"
     }
-    if (-not $Version) { $Version = "0.2.0" }
+    if (-not $Version) { $Version = "dev" }
 }
+$Version = ($Version -replace '[^A-Za-z0-9._+-]', '-')
+$commitRaw = git -C $root rev-parse HEAD 2>$null
+if ($LASTEXITCODE -ne 0 -or -not $commitRaw) {
+    $commit = "unknown"
+} else {
+    $commit = "$commitRaw".Trim()
+}
+$buildDate = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
 $arch = (& go env GOARCH).Trim()
 if ($LASTEXITCODE -ne 0 -or -not $arch) { $arch = "amd64" }
-$Version = ($Version -replace '[^A-Za-z0-9._-]', '-')
-Write-Host "CodeMap $Version ($arch)"
+Write-Host "CodeMap $Version ($arch, $commit)"
 
 if (-not $SkipFrontend) {
     Push-Location (Join-Path $root "frontend")
@@ -47,28 +54,21 @@ if (-not (Test-Path (Join-Path $webDist "index.html"))) {
 New-Item -ItemType Directory -Force -Path $dist | Out-Null
 $binary = Join-Path $dist "codemap.exe"
 Push-Location (Join-Path $root "backend")
+$previousCgo = $env:CGO_ENABLED
+$env:CGO_ENABLED = "0"
 try {
-    go build -trimpath -ldflags "-s -w -X github.com/codemap-dev/codemap/backend/internal/config.Version=$Version" -o $binary ./cmd/codemap
+    go build -trimpath -buildvcs=false `
+        -ldflags "-s -w -X github.com/codemap-dev/codemap/backend/internal/config.Version=$Version -X github.com/codemap-dev/codemap/backend/internal/config.Commit=$commit -X github.com/codemap-dev/codemap/backend/internal/config.BuildDate=$buildDate" `
+        -o $binary ./cmd/codemap
     if ($LASTEXITCODE -ne 0) { throw "go build failed" }
+    if (-not $NoArchive) {
+        go run ./cmd/releasepack -root .. -binary $binary -outdir ../dist `
+            -os windows -arch $arch -version $Version -commit $commit -build-date $buildDate
+        if ($LASTEXITCODE -ne 0) { throw "releasepack failed" }
+    }
 } finally {
+    if ($null -eq $previousCgo) { Remove-Item Env:CGO_ENABLED -ErrorAction SilentlyContinue } else { $env:CGO_ENABLED = $previousCgo }
     Pop-Location
-}
-
-if (-not $NoArchive) {
-    $stage = Join-Path $dist "codemap-$Version-windows-$arch"
-    if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
-    New-Item -ItemType Directory -Force -Path $stage | Out-Null
-    Copy-Item $binary (Join-Path $stage "codemap.exe")
-    Copy-Item (Join-Path $root "README.md") $stage
-    Copy-Item (Join-Path $root "LICENSE") $stage
-    Copy-Item (Join-Path $root "docs/THIRD_PARTY_NOTICES.md") $stage
-    New-Item -ItemType Directory -Force -Path (Join-Path $stage "docs") | Out-Null
-    Copy-Item (Join-Path $root "docs/BUILD.md") (Join-Path $stage "docs")
-    $zip = Join-Path $dist "codemap-$Version-windows-$arch.zip"
-    if (Test-Path $zip) { Remove-Item $zip }
-    # Keep the same top-level folder layout as the tar/CI archives.
-    Compress-Archive -Path $stage -DestinationPath $zip
-    Write-Host "archive: $zip"
 }
 
 Write-Host "binary: $binary"

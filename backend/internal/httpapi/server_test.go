@@ -33,7 +33,7 @@ func newTestAPI(t *testing.T) (*httptest.Server, *realtime.Hub, *store.Store) {
 
 	projects := project.NewManager(context.Background(), db, hub, logger, project.ManagerOptions{})
 	t.Cleanup(projects.Close)
-	server := New(Options{Store: db, Hub: hub, Projects: projects, Version: "test-version", Logger: logger})
+	server := New(Options{Store: db, Hub: hub, Projects: projects, Version: "test-version", Commit: "test-commit", BuildDate: "2026-01-02T03:04:05Z", Logger: logger})
 	ts := httptest.NewServer(server.Handler())
 	t.Cleanup(ts.Close)
 	return ts, hub, db
@@ -54,7 +54,8 @@ func TestHealth(t *testing.T) {
 	if err := json.NewDecoder(response.Body).Decode(&body); err != nil {
 		t.Fatalf("decode health: %v", err)
 	}
-	if body["status"] != "ok" || body["version"] != "test-version" {
+	if body["status"] != "ok" || body["version"] != "test-version" ||
+		body["commit"] != "test-commit" || body["buildDate"] != "2026-01-02T03:04:05Z" {
 		t.Fatalf("unexpected health body: %v", body)
 	}
 }

@@ -26,7 +26,8 @@ func TestParseDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Version != Version || cfg.MaxNodes <= 0 || cfg.MaxContentBytes <= 0 || !cfg.Resume {
+	if cfg.Version != Version || cfg.Commit != Commit || cfg.BuildDate != BuildDate ||
+		cfg.MaxNodes <= 0 || cfg.MaxContentBytes <= 0 || !cfg.Resume {
 		t.Fatalf("unexpected defaults: %+v", cfg)
 	}
 }

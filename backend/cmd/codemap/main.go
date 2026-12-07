@@ -75,12 +75,14 @@ func run() error {
 	}
 
 	api := httpapi.New(httpapi.Options{
-		Store:    preferences,
-		Hub:      hub,
-		Projects: projects,
-		Version:  cfg.Version,
-		Static:   webui.Handler(),
-		Logger:   logger,
+		Store:     preferences,
+		Hub:       hub,
+		Projects:  projects,
+		Version:   cfg.Version,
+		Commit:    cfg.Commit,
+		BuildDate: cfg.BuildDate,
+		Static:    webui.Handler(),
+		Logger:    logger,
 	})
 	server := &http.Server{
 		Handler:           api.Handler(),
@@ -96,7 +98,7 @@ func run() error {
 		return err
 	}
 	url := "http://" + cfg.Addr
-	logger.Info("codemap listening", "addr", cfg.Addr, "version", cfg.Version, "data", cfg.DataPath, "url", url)
+	logger.Info("codemap listening", "addr", cfg.Addr, "version", cfg.Version, "commit", cfg.Commit, "buildDate", cfg.BuildDate, "data", cfg.DataPath, "url", url)
 
 	serverErrors := make(chan error, 1)
 	go func() { serverErrors <- server.Serve(listener) }()

@@ -30,22 +30,26 @@ const (
 )
 
 type Options struct {
-	Store    *store.Store
-	Hub      *realtime.Hub
-	Projects *project.Manager
-	Version  string
-	Static   http.Handler
-	Logger   *slog.Logger
+	Store     *store.Store
+	Hub       *realtime.Hub
+	Projects  *project.Manager
+	Version   string
+	Commit    string
+	BuildDate string
+	Static    http.Handler
+	Logger    *slog.Logger
 }
 
 type Server struct {
-	store    *store.Store
-	hub      *realtime.Hub
-	projects *project.Manager
-	version  string
-	logger   *slog.Logger
-	started  time.Time
-	static   http.Handler
+	store     *store.Store
+	hub       *realtime.Hub
+	projects  *project.Manager
+	version   string
+	commit    string
+	buildDate string
+	logger    *slog.Logger
+	started   time.Time
+	static    http.Handler
 }
 
 func New(options Options) *Server {
@@ -54,13 +58,15 @@ func New(options Options) *Server {
 		logger = slog.Default()
 	}
 	return &Server{
-		store:    options.Store,
-		hub:      options.Hub,
-		projects: options.Projects,
-		version:  options.Version,
-		logger:   logger,
-		started:  time.Now(),
-		static:   options.Static,
+		store:     options.Store,
+		hub:       options.Hub,
+		projects:  options.Projects,
+		version:   options.Version,
+		commit:    options.Commit,
+		buildDate: options.BuildDate,
+		logger:    logger,
+		started:   time.Now(),
+		static:    options.Static,
 	}
 }
 
@@ -111,12 +117,14 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	}
 	active := s.projects.ActiveSummary()
 	writeJSON(w, http.StatusOK, map[string]any{
-		"status":  "ok",
-		"version": s.version,
-		"uptime":  time.Since(s.started).Round(time.Second).String(),
-		"clients": s.hub.ClientCount(),
-		"project": active,
-		"search":  s.projects.SearchStatus(),
+		"status":    "ok",
+		"version":   s.version,
+		"commit":    s.commit,
+		"buildDate": s.buildDate,
+		"uptime":    time.Since(s.started).Round(time.Second).String(),
+		"clients":   s.hub.ClientCount(),
+		"project":   active,
+		"search":    s.projects.SearchStatus(),
 		"capabilities": []string{
 			"preferences", "projects", "tree", "file-content", "file-search",
 			"content-search", "symbols", "dependencies", "index-status",

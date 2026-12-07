@@ -407,6 +407,7 @@ export function App(): ReactNode {
     <div className={styles.app}>
       <TopBar
         projectName={currentProjectName}
+        version={backend.version}
         fileCount={currentDataset.stats.files}
         folderCount={currentDataset.stats.folders}
         mode={mode}

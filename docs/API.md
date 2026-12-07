@@ -11,6 +11,29 @@ Les types sont ceux de **backend/internal/project/types.go** et **frontend/src/t
 - Les identifiants sont résolus dans le snapshot actif ; un identifiant inconnu retourne 404.
 - Les lectures vérifient la racine autorisée, l'absence de symlink et la stabilité du fichier.
 
+## Santé
+
+### GET /api/health
+
+Retourne l'état du serveur, la version du binaire, le commit source, la date de
+compilation, l'uptime, le nombre de clients WebSocket, le projet actif, le statut
+de l'index et les capacités. Cet endpoint est utile pour vérifier qu'un binaire
+provient bien du tag attendu.
+
+~~~json
+{
+  "status": "ok",
+  "version": "0.1.0",
+  "commit": "0123456789abcdef0123456789abcdef01234567",
+  "buildDate": "2026-12-07T17:00:00Z",
+  "uptime": "1m2s",
+  "clients": 1,
+  "project": { "id": "p_...", "name": "codemap" },
+  "search": { "state": "ready" },
+  "capabilities": ["projects", "tree", "file-content", "embedded-ui"]
+}
+~~~
+
 ## Projets
 
 ### GET /api/v1/projects

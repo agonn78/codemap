@@ -7,6 +7,7 @@ import styles from "./TopBar.module.css";
 
 export interface TopBarProps {
   readonly projectName: string;
+  readonly version?: string | null;
   readonly fileCount: number;
   readonly folderCount: number;
   readonly mode: "demo" | "project";
@@ -21,6 +22,10 @@ export interface TopBarProps {
   readonly demoFileCount: number;
 }
 
+function versionLabel(value: string): string {
+  return /^\d/.test(value) ? "v" + value : value;
+}
+
 export function TopBar(props: TopBarProps): ReactNode {
   return (
     <header className={styles.bar}>
@@ -29,6 +34,11 @@ export function TopBar(props: TopBarProps): ReactNode {
           <GridIcon size={17} />
         </span>
         <span className={styles.wordmark}>CodeMap</span>
+        {props.version ? (
+          <span className={styles.version} title="Version du binaire local">
+            {versionLabel(props.version)}
+          </span>
+        ) : null}
       </div>
 
       <div className={styles.divider} aria-hidden="true" />
