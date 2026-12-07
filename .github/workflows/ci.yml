@@ -17,6 +17,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v5
         with:
           go-version-file: backend/go.mod
@@ -26,13 +28,6 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - name: Go tests
-        working-directory: backend
-        run: go test ./...
-      - name: Go race tests
-        if: runner.os == 'Linux'
-        working-directory: backend
-        run: go test -race ./...
       - name: Frontend install
         working-directory: frontend
         run: npm ci
@@ -42,6 +37,23 @@ jobs:
       - name: Frontend tests
         working-directory: frontend
         run: npm test
+      # The Go tests include an integration test of the embedded UI
+      # (internal/webui). The UI must be built into the embed directory first,
+      # otherwise Handler() legitimately answers 503 because index.html is
+      # absent from the checkout.
+      - name: Build UI for Go integration tests
+        working-directory: frontend
+        run: npm run build
+      - name: Go tests
+        working-directory: backend
+        run: go test ./...
+      - name: Go vet
+        working-directory: backend
+        run: go vet ./...
+      - name: Go race tests
+        if: runner.os == 'Linux'
+        working-directory: backend
+        run: go test -race ./...
 
   build:
     needs: test
@@ -64,6 +76,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v5
         with:
           go-version-file: backend/go.mod
@@ -90,22 +104,31 @@ jobs:
           CGO_ENABLED: "0"
         run: |
           version="${GITHUB_REF_NAME:-0.2.0}"
-          name="codemap"
-          if [ "$GOOS" = "windows" ]; then name="codemap.exe"; fi
+          version="${version//\//-}"
+          mkdir -p ../dist
+          if [ "$GOOS" = "windows" ]; then name="codemap.exe"; else name="codemap"; fi
           go build -trimpath -ldflags "-s -w -X github.com/codemap-dev/codemap/backend/internal/config.Version=$version" -o "../dist/$name" ./cmd/codemap
       - name: Package archive
         shell: bash
         run: |
           version="${GITHUB_REF_NAME:-0.2.0}"
-          stage="dist/codemap-$version-${GOOS:-${{ matrix.goos }}}-${GOARCH:-${{ matrix.goarch }}}"
+          version="${version//\//-}"
+          name="codemap-$version-${{ matrix.goos }}-${{ matrix.goarch }}"
+          stage="dist/$name"
           mkdir -p "$stage/docs"
-          cp dist/codemap.exe "$stage/" 2>/dev/null || cp dist/codemap "$stage/codemap"
+          if [ "${{ matrix.goos }}" = "windows" ]; then
+            cp dist/codemap.exe "$stage/codemap.exe"
+          else
+            cp dist/codemap "$stage/codemap"
+          fi
           cp README.md LICENSE docs/THIRD_PARTY_NOTICES.md "$stage/"
           cp docs/BUILD.md "$stage/docs/"
+          # Run inside dist/ and use only the archive base name: passing the
+          # dist/... stage path to tar would write dist/dist/... and fail.
           if [ "${{ matrix.goos }}" = "windows" ]; then
-            (cd dist && 7z a "${stage}.zip" "$(basename "$stage")") || (cd dist && tar -czf "${stage}.tar.gz" "$(basename "$stage")")
+            (cd dist && 7z a "$name.zip" "$name") || (cd dist && tar -czf "$name.tar.gz" "$name")
           else
-            (cd dist && tar -czf "${stage}.tar.gz" "$(basename "$stage")")
+            (cd dist && tar -czf "$name.tar.gz" "$name")
           fi
       - uses: actions/upload-artifact@v4
         with:

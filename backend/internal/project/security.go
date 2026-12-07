@@ -72,6 +72,12 @@ func ValidateRelative(relative string) error {
 	if path.IsAbs(relative) || filepath.IsAbs(relative) || filepath.VolumeName(relative) != "" {
 		return fmt.Errorf("%w: chemin absolu interdit", ErrInvalid)
 	}
+	// Reject Windows drive-qualified paths ("C:file", "C:/dir") on every
+	// platform: on Unix they are not absolute, but accepting them would make
+	// the same API payload behave differently per OS.
+	if len(relative) >= 2 && relative[1] == ':' && isASCIILetter(relative[0]) {
+		return fmt.Errorf("%w: chemin absolu interdit", ErrInvalid)
+	}
 	if runtime.GOOS == "windows" && strings.Contains(relative, ":") {
 		return fmt.Errorf("%w: flux alternatif interdit", ErrInvalid)
 	}
@@ -114,17 +120,18 @@ func SecureResolve(root, relative string) (string, error) {
 		}
 	}
 
-	resolved, err := filepath.EvalSymlinks(absolute)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return "", fmt.Errorf("%w: fichier introuvable", ErrNotFound)
-		}
-		return "", fmt.Errorf("%w: résolution du chemin impossible", ErrForbidden)
-	}
-	if !samePath(resolved, absolute) || !pathInside(root, resolved) {
-		return "", fmt.Errorf("%w: lien symbolique interdit", ErrForbidden)
-	}
+	// Every segment below the trusted root was checked with Lstat above, so a
+	// successful loop is already symlink-free. Do not compare EvalSymlinks with
+	// the unresolved path here: the root itself may legitimately resolve
+	// elsewhere (/var on macOS, 8.3 short names or junctions on Windows), and
+	// that comparison rejected valid files on those platforms. Callers that
+	// need TOCTOU protection open the file through openRooted and verify it
+	// with os.SameFile.
 	return absolute, nil
+}
+
+func isASCIILetter(value byte) bool {
+	return (value >= 'a' && value <= 'z') || (value >= 'A' && value <= 'Z')
 }
 
 func pathInside(root, candidate string) bool {
@@ -139,15 +146,6 @@ func pathInside(root, candidate string) bool {
 		return false
 	}
 	return true
-}
-
-func samePath(a, b string) bool {
-	a = filepath.Clean(a)
-	b = filepath.Clean(b)
-	if runtime.GOOS == "windows" {
-		return strings.EqualFold(a, b)
-	}
-	return a == b
 }
 
 func NodeIsFile(info os.FileInfo) bool {

@@ -159,7 +159,7 @@ func TestValidateRelativeRejectsTraversalAndAbsolutePaths(t *testing.T) {
 			t.Fatalf("valid path rejected %q: %v", value, err)
 		}
 	}
-	invalid := []string{"", ".", "..", "../secret", "src/../../secret", "/etc/passwd", "C:/Windows/win.ini", "src\\main.go", "src//main.go", "a/./b"}
+	invalid := []string{"", ".", "..", "../secret", "src/../../secret", "/etc/passwd", "C:/Windows/win.ini", "C:relative", "c:/tmp/x", "src\\main.go", "src//main.go", "a/./b"}
 	for _, value := range invalid {
 		if err := ValidateRelative(value); err == nil {
 			t.Fatalf("invalid path accepted %q", value)
@@ -205,6 +205,30 @@ func TestSecureResolveAndSymlinks(t *testing.T) {
 		if runtime.GOOS == "windows" {
 			// Windows may require privileges to create symlinks; only test when possible.
 		}
+	}
+}
+
+func TestSecureResolveAcceptsSymlinkedRoot(t *testing.T) {
+	parent := t.TempDir()
+	realRoot := filepath.Join(parent, "real-root")
+	if err := os.MkdirAll(filepath.Join(realRoot, "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(realRoot, "src", "file.txt"), []byte("ok"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	linkRoot := filepath.Join(parent, "linked-root")
+	if err := os.Symlink(realRoot, linkRoot); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	// The root may itself resolve elsewhere (/var -> /private/var on macOS,
+	// short names or junctions on Windows); that must not reject valid files.
+	resolved, err := SecureResolve(linkRoot, "src/file.txt")
+	if err != nil {
+		t.Fatalf("valid file under symlinked root rejected: %v", err)
+	}
+	if !strings.HasSuffix(filepath.ToSlash(resolved), "src/file.txt") {
+		t.Fatalf("unexpected resolved path: %s", resolved)
 	}
 }
 

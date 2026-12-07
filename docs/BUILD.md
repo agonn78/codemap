@@ -39,14 +39,41 @@ uniquement sur la loopback et ne nécessite aucun serveur web externe.
 
 ~~~bash
 cd frontend && npm ci && npm run build
+mkdir -p ../dist
 cd ../backend && go build -o ../dist/codemap ./cmd/codemap
 ~~~
 
 ## Vérifications avant publication
 
+L'ordre compte : le test d'intégration `internal/webui` vérifie l'interface
+réellement embarquée. Un clone neuf ne contient que
+`backend/internal/webui/dist/.keep`, donc `go test ./...` doit être exécuté
+**après** `npm run build`, sinon le handler répond légitimement 503.
+
 ~~~bash
-cd backend && go test ./... && go vet ./...
-cd ../frontend && npm run typecheck && npm test
+cd frontend
+npm ci
+npm run typecheck
+npm test
+npm run build          # écrit dans backend/internal/webui/dist
+cd ../backend
+go test ./...
+go vet ./...
+~~~
+
+Sous Linux, la même séquence avec la course :
+
+~~~bash
+cd backend && go test -race ./...
+~~~
+
+Pour rejouer exactement la CI depuis un clone propre, sans état local :
+
+~~~bash
+cd frontend && npm ci && npm run typecheck && npm test && npm run build
+cd ../backend && go test ./... && go vet ./...
+mkdir -p ../dist
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o ../dist/codemap ./cmd/codemap
 ~~~
 
 Les tests de stress de la carte sont séparés :
@@ -63,6 +90,7 @@ Le projet n'utilise pas cgo. Exemple Linux depuis Windows :
 ~~~powershell
 $env:GOOS='linux'; $env:GOARCH='amd64'; $env:CGO_ENABLED='0'
 cd backend
+New-Item -ItemType Directory -Force -Path ../dist | Out-Null
 go build -trimpath -o ../dist/codemap-linux-amd64 ./cmd/codemap
 ~~~
 
@@ -72,9 +100,13 @@ L'interface doit avoir été construite avant, car elle est embarquée.
 
 `.github/workflows/ci.yml` :
 
-- tests Go, `go test -race` (Linux), typecheck et tests frontend sur Windows,
-  Linux et macOS ;
-- build et archives pour linux/amd64, linux/arm64, windows/amd64 et darwin/arm64 ;
+- frontend installé et testé, puis **interface compilée avant les tests Go**
+  (le test d'intégration `internal/webui` exige `dist/index.html`) ;
+- `go test ./...`, `go vet ./...` et `go test -race ./...` (Linux) sur
+  Windows, Linux et macOS ;
+- build et archives pour linux/amd64, linux/arm64, windows/amd64 et darwin/arm64,
+  avec le binaire, `README.md`, `LICENSE`, `docs/THIRD_PARTY_NOTICES.md` et
+  `docs/BUILD.md` ;
 - artefacts téléchargeables, sans publication automatique.
 
 ## Installeurs natifs (non produits ici)
