@@ -44,6 +44,7 @@ func Scan(ctx context.Context, options ScanOptions) (*ScanResult, error) {
 		Path:       "",
 		Depth:      0,
 		ModifiedAt: info.ModTime().UTC().Format(time.RFC3339),
+		MTimeNS:    info.ModTime().UnixNano(),
 	}
 	s := &scanner{
 		options:   options,
@@ -123,6 +124,7 @@ func Scan(ctx context.Context, options ScanOptions) (*ScanResult, error) {
 				ParentID:   parent.ID,
 				Depth:      depth,
 				ModifiedAt: info.ModTime().UTC().Format(time.RFC3339),
+				MTimeNS:    info.ModTime().UnixNano(),
 			}
 			s.nodes[relative] = node
 			s.byID[node.ID] = node
@@ -155,6 +157,7 @@ func Scan(ctx context.Context, options ScanOptions) (*ScanResult, error) {
 			Language:   fileType.Language,
 			Size:       info.Size(),
 			ModifiedAt: info.ModTime().UTC().Format(time.RFC3339),
+			MTimeNS:    info.ModTime().UnixNano(),
 		}
 		s.nodes[relative] = node
 		s.byID[node.ID] = node

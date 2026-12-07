@@ -14,7 +14,8 @@ import (
 )
 
 type Store struct {
-	db *sql.DB
+	db   *sql.DB
+	path string
 }
 
 type Project struct {
@@ -67,7 +68,10 @@ func Open(path string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("create projects table: %w", err)
 	}
-	return &Store{db: db}, nil
+	if path != ":memory:" {
+		_, _ = db.ExecContext(ctx, "PRAGMA journal_mode = WAL")
+	}
+	return &Store{db: db, path: path}, nil
 }
 
 func (s *Store) Close() error {
@@ -76,6 +80,16 @@ func (s *Store) Close() error {
 
 func (s *Store) Ping(ctx context.Context) error {
 	return s.db.PingContext(ctx)
+}
+
+// DB exposes the single local SQLite connection to internal indexers. It is
+// deliberately not part of the HTTP surface.
+func (s *Store) DB() *sql.DB {
+	return s.db
+}
+
+func (s *Store) Path() string {
+	return s.path
 }
 
 func (s *Store) All(ctx context.Context) (map[string]json.RawMessage, error) {

@@ -11,8 +11,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/codemap-dev/codemap/backend/internal/search"
 	"github.com/codemap-dev/codemap/backend/internal/store"
 )
+
+func searchOptionsForTest() search.Options {
+	return search.Options{Limit: 20}
+}
 
 func writeFile(t *testing.T, root, relative string, content []byte) {
 	t.Helper()
@@ -449,6 +454,74 @@ func TestNodeZeroSizeSerialization(t *testing.T) {
 	}
 	if !strings.Contains(string(encoded), "\"size\":0") {
 		t.Fatalf("zero size omitted from JSON: %s", encoded)
+	}
+}
+
+func TestContentIndexingAndIncrementalReindex(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "notes.txt", []byte("first needle line\nsecond line\n"))
+	writeFile(t, root, "ignored.png", []byte("not text"))
+	manager, _ := newTestManager(t)
+	if _, err := manager.OpenPath(context.Background(), root, nil); err != nil {
+		t.Fatal(err)
+	}
+	ready := waitFor(t, 10*time.Second, func() bool {
+		return manager.SearchStatus().State == "ready"
+	})
+	if !ready {
+		t.Fatalf("index not ready: %+v", manager.SearchStatus())
+	}
+	result, err := manager.SearchContent(context.Background(), "needle", searchOptionsForTest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Results) != 1 || result.Results[0].Node.Path != "notes.txt" {
+		t.Fatalf("content search: %+v", result)
+	}
+	if result.Results[0].Line != 1 || !strings.Contains(result.Results[0].Snippet, "needle") {
+		t.Fatalf("snippet/line: %+v", result.Results[0])
+	}
+	if result.Status.State != "ready" {
+		t.Fatalf("index status: %+v", result.Status)
+	}
+
+	writeFile(t, root, "notes.txt", []byte("replacement token\n"))
+	if _, err := manager.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	// scheduleIndex publishes "indexing" synchronously, so this cannot observe
+	// the previous ready status.
+	ready = waitFor(t, 10*time.Second, func() bool {
+		status := manager.SearchStatus()
+		return status.State == "ready" && status.Indexed >= 1
+	})
+	if !ready {
+		t.Fatalf("index not ready after refresh: %+v", manager.SearchStatus())
+	}
+	old, err := manager.SearchContent(context.Background(), "needle", searchOptionsForTest())
+	if err != nil || len(old.Results) != 0 {
+		t.Fatalf("old content remains: %+v %v", old, err)
+	}
+	updated, err := manager.SearchContent(context.Background(), "replacement", searchOptionsForTest())
+	if err != nil || len(updated.Results) != 1 {
+		t.Fatalf("new content missing: %+v %v", updated, err)
+	}
+	if updated.Results[0].Node.Size != int64(len("replacement token\n")) {
+		t.Fatalf("updated metadata: %+v", updated.Results[0].Node)
+	}
+
+	if _, err := manager.RebuildSearch(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	ready = waitFor(t, 10*time.Second, func() bool {
+		return manager.SearchStatus().State == "ready"
+	})
+	if !ready {
+		t.Fatal("rebuild did not finish")
+	}
+	again, err := manager.SearchContent(context.Background(), "replacement", searchOptionsForTest())
+	if err != nil || len(again.Results) != 1 {
+		t.Fatalf("rebuilt search: %+v %v", again, err)
 	}
 }
 

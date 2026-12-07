@@ -11,6 +11,7 @@ import { fileKindCss, FILE_KIND_LABELS } from "../canvas/renderer/theme";
 import { formatBytes, formatNumber } from "../utils/format";
 import { CloseIcon, DatabaseIcon, FileIcon, FolderIcon, TargetIcon } from "./icons";
 import { ProjectFileContent } from "./ProjectFileContent";
+import { CodeIntelPanel } from "./CodeIntelPanel";
 const MetadataView = lazy(() =>
   import("./MetadataView").then((module) => ({ default: module.MetadataView })),
 );
@@ -25,6 +26,8 @@ export interface SidePanelProps {
   readonly selected: CodeMapNode | null;
   readonly project: ProjectSummary | null;
   readonly mode: "demo" | "project";
+  readonly revealLine: { readonly fileId: string; readonly line: number } | null;
+  readonly onRevealLine: (fileId: string, line: number) => void;
   readonly backend: BackendStatus;
   readonly onOpenProject: () => void;
   readonly onClose: () => void;
@@ -39,6 +42,10 @@ const KIND_ORDER: readonly FileKind[] = [
   "python",
   "php",
   "csharp",
+  "java",
+  "rust",
+  "c",
+  "cpp",
   "json",
   "yaml",
   "markdown",
@@ -87,6 +94,8 @@ export function SidePanel(props: SidePanelProps): ReactNode {
             metadata={metadata}
             dataset={props.dataset}
             project={props.project}
+            revealLine={props.revealLine}
+            onRevealLine={props.onRevealLine}
             onFocus={props.onFocusSelected}
             onClear={props.onClearSelection}
           />
@@ -135,6 +144,14 @@ export function SidePanel(props: SidePanelProps): ReactNode {
             value={props.snapshot ? props.snapshot.buildMs.toFixed(1) + " ms" : "—"}
           />
           <Metric label="Stratégie" value={props.layout?.strategy ?? "—"} />
+          <Metric
+            label="Layout"
+            value={
+              props.snapshot
+                ? props.snapshot.layoutMode + " · " + props.snapshot.layoutSource
+                : "—"
+            }
+          />
           <Metric
             label="Chunks visibles"
             value={
@@ -219,6 +236,8 @@ function SelectedDetails(props: {
   metadata: string;
   dataset: CodeMapDataset | null;
   project: ProjectSummary | null;
+  revealLine: { readonly fileId: string; readonly line: number } | null;
+  onRevealLine: (fileId: string, line: number) => void;
   onFocus: () => void;
   onClear: () => void;
 }): ReactNode {
@@ -274,7 +293,13 @@ function SelectedDetails(props: {
             file={props.node}
             dataset={props.dataset}
             project={props.project}
+            revealLine={
+              props.revealLine?.fileId === props.node.id ? props.revealLine.line : undefined
+            }
           />
+          {props.project ? (
+            <CodeIntelPanel fileId={props.node.id} onRevealLine={props.onRevealLine} />
+          ) : null}
           <details className={styles.metadataDetails}>
             <summary>Métadonnées JSON</summary>
             <Suspense fallback={<div className={styles.editorPlaceholder} />}>

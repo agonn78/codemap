@@ -31,6 +31,10 @@ export interface DatasetLoadOptions {
   readonly preserveSelection: boolean;
 }
 
+export interface ProjectWorkspaceOptions {
+  readonly demoFiles?: number;
+}
+
 export interface ProjectWorkspace {
   readonly renderDataset: CodeMapDataset;
   readonly displayDataset: CodeMapDataset;
@@ -58,10 +62,11 @@ interface LoadTreeOptions {
   readonly openEpoch?: number;
 }
 
-export function useProjectWorkspace(): ProjectWorkspace {
+export function useProjectWorkspace(options: ProjectWorkspaceOptions = {}): ProjectWorkspace {
+  const demoFiles = Math.max(1_000, Math.min(500_000, options.demoFiles ?? DEFAULT_DEMO_FILES));
   const [seed, setSeed] = useState(DEFAULT_DEMO_SEED);
   const [renderDataset, setRenderDataset] = useState<CodeMapDataset>(() =>
-    generateDemoDataset({ files: DEFAULT_DEMO_FILES, seed: DEFAULT_DEMO_SEED }),
+    generateDemoDataset({ files: demoFiles, seed: DEFAULT_DEMO_SEED }),
   );
   const [displayDataset, setDisplayDataset] = useState<CodeMapDataset>(renderDataset);
   const [mode, setMode] = useState<"demo" | "project">("demo");
@@ -230,7 +235,7 @@ export function useProjectWorkspace(): ProjectWorkspace {
   const loadDemo = useCallback(() => {
     operationRef.current += 1;
     const nextSeed = (seed + SEED_STEP) % MAX_SEED;
-    const dataset = generateDemoDataset({ files: DEFAULT_DEMO_FILES, seed: nextSeed });
+    const dataset = generateDemoDataset({ files: demoFiles, seed: nextSeed });
     setSeed(nextSeed);
     setRenderDataset(dataset);
     setDisplayDataset(dataset);
@@ -241,7 +246,7 @@ export function useProjectWorkspace(): ProjectWorkspace {
     setError(null);
     setLoadOptions({ preserveCamera: false, preserveSelection: false });
     setOpenEpoch((value) => value + 1);
-  }, [seed]);
+  }, [seed, demoFiles]);
 
   const refresh = useCallback(async () => {
     const current = projectRef.current;

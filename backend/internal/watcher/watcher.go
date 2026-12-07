@@ -120,13 +120,13 @@ func (w *Watcher) run(ctx context.Context) {
 			if relative == "." {
 				continue
 			}
-			if w.exclude != nil && w.exclude(relative, event.Op&fsnotify.Create != 0) {
+			info, statErr := os.Lstat(event.Name)
+			isDir := statErr == nil && info.IsDir()
+			if w.exclude != nil && w.exclude(relative, isDir) {
 				continue
 			}
-			if event.Op&fsnotify.Create != 0 {
-				if info, statErr := os.Lstat(event.Name); statErr == nil && info.IsDir() {
-					_ = addRecursive(w.inner, w.root, event.Name, w.exclude)
-				}
+			if event.Op&fsnotify.Create != 0 && isDir {
+				_ = addRecursive(w.inner, w.root, event.Name, w.exclude)
 			}
 			if w.onEvent != nil {
 				w.onEvent(Event{Path: relative, Op: operation(event.Op)})

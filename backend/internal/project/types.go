@@ -3,6 +3,8 @@ package project
 import (
 	"errors"
 	"time"
+
+	"github.com/codemap-dev/codemap/backend/internal/search"
 )
 
 var (
@@ -10,6 +12,7 @@ var (
 	ErrNotFound  = errors.New("not found")
 	ErrForbidden = errors.New("forbidden")
 	ErrInvalid   = errors.New("invalid request")
+	ErrSearch    = errors.New("content search unavailable")
 	ErrTooLarge  = errors.New("file too large")
 	ErrToken     = errors.New("invalid or expired token")
 	ErrScanning  = errors.New("scan already in progress")
@@ -33,6 +36,7 @@ type Node struct {
 	Language   string `json:"language,omitempty"`
 	Size       int64  `json:"size"`
 	ModifiedAt string `json:"modifiedAt,omitempty"`
+	MTimeNS    int64  `json:"-"`
 	Stats      *Stats `json:"stats,omitempty"`
 
 	childFolderIDs []string
@@ -98,6 +102,28 @@ type SearchResponse struct {
 	Offset  int    `json:"offset"`
 	Limit   int    `json:"limit"`
 	Results []Node `json:"results"`
+}
+
+type ContentSearchHit struct {
+	Node      Node    `json:"file"`
+	Snippet   string  `json:"snippet"`
+	Line      int     `json:"line"`
+	LineCount int     `json:"lineCount"`
+	Score     float64 `json:"score"`
+}
+
+type ContentSearchResponse struct {
+	Query     string             `json:"query"`
+	Ext       string             `json:"ext"`
+	Language  string             `json:"language"`
+	Folder    string             `json:"folder"`
+	Regex     bool               `json:"regex"`
+	Total     int                `json:"total"`
+	Offset    int                `json:"offset"`
+	Limit     int                `json:"limit"`
+	Truncated bool               `json:"truncated"`
+	Status    search.Status      `json:"index"`
+	Results   []ContentSearchHit `json:"results"`
 }
 
 type PickResult struct {

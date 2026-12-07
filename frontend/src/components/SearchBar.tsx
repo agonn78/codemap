@@ -41,7 +41,11 @@ export function SearchBar(props: SearchBarProps): ReactNode {
           className={styles.input}
           type="search"
           value={search.query}
-          placeholder="Rechercher un fichier ou dossier…"
+          placeholder={
+            search.scope === "content"
+              ? "Rechercher dans le contenu…"
+              : "Rechercher un fichier ou dossier…"
+          }
           aria-label="Rechercher un fichier ou un dossier"
           autoComplete="off"
           spellCheck={false}
@@ -68,6 +72,25 @@ export function SearchBar(props: SearchBarProps): ReactNode {
           }}
         />
         <select
+          className={styles.scope}
+          value={search.scope}
+          aria-label="Portée de la recherche"
+          onChange={(event) => search.setScope(event.target.value as "name" | "content")}
+        >
+          <option value="name">Noms</option>
+          <option value="content">Contenu</option>
+        </select>
+        <button
+          type="button"
+          className={styles.regex + (search.regex ? " " + styles.regexActive : "")}
+          aria-pressed={search.scope === "content" && search.regex}
+          title="Expression régulière (contenu)"
+          disabled={search.scope !== "content"}
+          onClick={() => search.setRegex(!search.regex)}
+        >
+          .*
+        </button>
+        <select
           className={styles.ext}
           value={search.extension}
           aria-label="Filtrer par extension"
@@ -84,7 +107,16 @@ export function SearchBar(props: SearchBarProps): ReactNode {
 
       {search.open && search.query.trim() ? (
         <div className={styles.results} role="listbox" aria-label="Résultats de recherche">
+          <div className={styles.resultsHead}>
+            <span>{search.scope === "content" ? "Recherche de contenu" : "Recherche de noms"}</span>
+            {search.scope === "content" && search.indexStatus ? (
+              <span className={styles.indexState}>
+                {indexLabel(search.indexStatus)}
+              </span>
+            ) : null}
+          </div>
           {search.loading ? <div className={styles.state}>Recherche…</div> : null}
+          {search.notice ? <div className={styles.notice}>{search.notice}</div> : null}
           {!search.loading && search.results.length === 0 ? (
             <div className={styles.state}>Aucun résultat.</div>
           ) : null}
@@ -104,7 +136,11 @@ export function SearchBar(props: SearchBarProps): ReactNode {
               <span className={styles.resultText}>
                 <span className={styles.resultName}>{result.name}</span>
                 <span className={styles.resultPath}>{result.path}</span>
+                {result.snippet ? (
+                  <span className={styles.snippet}>{renderSnippet(result.snippet)}</span>
+                ) : null}
               </span>
+              {result.line ? <span className={styles.line}>L{result.line}</span> : null}
               {result.extension ? <span className={styles.resultExt}>{result.extension}</span> : null}
             </button>
           ))}
@@ -112,4 +148,35 @@ export function SearchBar(props: SearchBarProps): ReactNode {
       ) : null}
     </div>
   );
+}
+
+function renderSnippet(snippet: string): ReactNode[] {
+  const parts: ReactNode[] = [];
+  let cursor = 0;
+  let key = 0;
+  while (cursor < snippet.length) {
+    const start = snippet.indexOf("[[", cursor);
+    if (start < 0) {
+      parts.push(snippet.slice(cursor));
+      break;
+    }
+    const end = snippet.indexOf("]]", start + 2);
+    if (end < 0) {
+      parts.push(snippet.slice(cursor));
+      break;
+    }
+    if (start > cursor) parts.push(snippet.slice(cursor, start));
+    parts.push(<mark key={key++}>{snippet.slice(start + 2, end)}</mark>);
+    cursor = end + 2;
+  }
+  return parts;
+}
+
+function indexLabel(status: { state: string; indexed: number; total: number }): string {
+  if (status.state === "indexing") {
+    return "indexation " + (status.total > 0 ? Math.round((status.indexed / status.total) * 100) + " %" : "…");
+  }
+  if (status.state === "ready") return "index prêt · " + status.indexed.toLocaleString("fr-FR");
+  if (status.state === "unavailable") return "index indisponible";
+  return status.state;
 }

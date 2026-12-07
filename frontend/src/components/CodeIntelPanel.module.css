@@ -1,0 +1,165 @@
+.section {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid #17212d;
+}
+
+.head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.eyebrow {
+  font-size: 8px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #5e6e82;
+}
+
+.note {
+  font-family: var(--mono);
+  font-size: 8px;
+  color: #65758a;
+}
+
+.toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 3px 0;
+  color: #8292a7;
+  background: none;
+  border: 0;
+  font-size: 9px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.toggle:hover {
+  color: #c2d8f3;
+}
+
+.symbolList,
+.depList {
+  margin: 0 0 6px;
+  padding: 0;
+  list-style: none;
+}
+
+.symbol,
+.dep {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 2px 4px;
+  color: #93a4ba;
+  background: none;
+  border: 0;
+  border-radius: 3px;
+  font-size: 9px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.symbol:hover,
+.dep:hover {
+  background: #101721;
+  color: #cfe1f6;
+}
+
+.dep {
+  cursor: default;
+}
+
+.kind {
+  flex: 0 0 auto;
+  width: 52px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: 7.5px;
+  text-transform: uppercase;
+  color: #6b7f96;
+}
+
+.name {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.line {
+  flex: 0 0 auto;
+  font-family: var(--mono);
+  font-size: 8px;
+  color: #5d7089;
+}
+
+.resolved .name {
+  color: #8fb0d2;
+}
+
+.unresolved .name {
+  color: #9a8f78;
+}
+
+.graph {
+  margin-top: 8px;
+  padding: 6px;
+  background: #0b1017;
+  border: 1px solid #16202c;
+  border-radius: 4px;
+}
+
+.graph svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.edge {
+  stroke: #2b435e;
+  stroke-width: 0.7;
+}
+
+.edgeStale {
+  stroke: #3a3325;
+  stroke-width: 0.7;
+  stroke-dasharray: 2 2;
+}
+
+.node {
+  fill: #4d7ba8;
+}
+
+.nodeFocus {
+  fill: #c9a24a;
+}
+
+.nodeExternal {
+  fill: #4a4a4a;
+}
+
+.nodeGroup {
+  cursor: pointer;
+}
+
+.label {
+  fill: #7d90a7;
+  font-family: var(--mono);
+  font-size: 5.5px;
+}
+
+.graphNote {
+  display: block;
+  margin-top: 3px;
+  font-family: var(--mono);
+  font-size: 7.5px;
+  color: #55677d;
+}

@@ -24,14 +24,24 @@ interface StoredCamera {
   readonly zoom: number;
 }
 
+const requestedDemoFiles = (() => {
+  const raw = new URLSearchParams(window.location.search).get("demo");
+  if (!raw) return null;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) ? parsed : null;
+})();
+const DEMO_FILE_COUNT = Math.max(1_000, Math.min(500_000, requestedDemoFiles ?? 10_000));
+
 export function App(): ReactNode {
-  const workspace = useProjectWorkspace();
+  const workspace = useProjectWorkspace({ demoFiles: DEMO_FILE_COUNT });
   const [layout, setLayout] = useState<LayoutResult | null>(null);
   const [layoutDataset, setLayoutDataset] = useState<CodeMapDataset | null>(null);
   const [snapshot, setSnapshot] = useState<MapSnapshot | null>(null);
   const [selection, setSelection] = useState<MapSelection | null>(null);
+  const [revealLine, setRevealLine] = useState<{ fileId: string; line: number } | null>(null);
   const [panelOpen, setPanelOpen] = useState(() => window.innerWidth > 1080);
   const [ready, setReady] = useState(false);
+  const [layoutBusy, setLayoutBusy] = useState(false);
   const [engineError, setEngineError] = useState<string | null>(null);
   const [projectDialogOpen, setProjectDialogOpen] = useState(false);
   const [preferencesLoaded, setPreferencesLoaded] = useState(false);
@@ -61,6 +71,7 @@ export function App(): ReactNode {
     setLayout(nextLayout);
     setLayoutDataset(nextDataset);
     setReady(true);
+    setLayoutBusy(false);
     setEngineError(null);
   }, []);
 
@@ -101,7 +112,9 @@ export function App(): ReactNode {
   const selectSearchResult = useCallback(
     (result: SearchResult) => {
       engineRef.current?.focusNode(result.id);
-      if (window.innerWidth > 1080) setPanelOpen(true);
+      if (result.line) setRevealLine({ fileId: result.id, line: result.line });
+      else setRevealLine(null);
+      if (window.innerWidth > 760) setPanelOpen(true);
     },
     [],
   );
@@ -195,7 +208,8 @@ export function App(): ReactNode {
 
   const currentDataset = workspace.displayDataset;
   const currentProjectName = currentDataset.projectName;
-  const busy = !ready || Boolean(workspace.loading);
+  const busy = !ready || Boolean(workspace.loading) || layoutBusy;
+  const showComputeOverlay = Boolean(workspace.loading) || (ready && layoutBusy);
   const activeError = workspace.error ?? engineError;
 
   return (
@@ -211,6 +225,7 @@ export function App(): ReactNode {
         onTogglePanel={() => setPanelOpen((value) => !value)}
         onRecenter={recenter}
         onLoadDemo={loadDemo}
+        demoFileCount={DEMO_FILE_COUNT}
         onOpenProject={() => {
           setProjectDialogOpen(true);
           void workspace.refreshProjects();
@@ -227,6 +242,7 @@ export function App(): ReactNode {
             onSnapshot={setSnapshot}
             onSelection={handleSelection}
             onLayout={handleLayout}
+            onLayoutStatus={setLayoutBusy}
             onError={handleError}
             onEngineReady={handleEngineReady}
           />
@@ -251,22 +267,26 @@ export function App(): ReactNode {
             ) : null}
           </div>
 
-          {workspace.loading ? (
+          {showComputeOverlay ? (
             <div className={styles.scanOverlay}>
               <div className={styles.scanCard}>
                 <span className={styles.scanSpinner} aria-hidden="true" />
                 <div className={styles.scanText}>
-                  <strong>{workspace.loading.message}</strong>
+                  <strong>
+                    {workspace.loading?.message ?? "Calcul de la carte…"}
+                  </strong>
                   <span>
-                    {workspace.loading.total > 1
-                      ? formatNumber(workspace.loading.loaded) +
-                        " / " +
-                        formatNumber(workspace.loading.total) +
-                        " éléments"
-                      : "Préparation…"}
+                    {workspace.loading
+                      ? workspace.loading.total > 1
+                        ? formatNumber(workspace.loading.loaded) +
+                          " / " +
+                          formatNumber(workspace.loading.total) +
+                          " éléments"
+                        : "Préparation…"
+                      : "Placement incrémental hors thread principal"}
                   </span>
                 </div>
-                {workspace.loading.total > 1 ? (
+                {workspace.loading && workspace.loading.total > 1 ? (
                   <div className={styles.progressTrack}>
                     <span
                       style={{
@@ -311,6 +331,8 @@ export function App(): ReactNode {
           selected={selectedNode}
           project={project}
           mode={mode}
+          revealLine={revealLine}
+          onRevealLine={(fileId, line) => setRevealLine({ fileId, line })}
           backend={backend}
           onOpenProject={() => {
             setProjectDialogOpen(true);
@@ -320,6 +342,7 @@ export function App(): ReactNode {
           onFocusSelected={focusSelected}
           onClearSelection={() => {
             engineRef.current?.select(null);
+            setRevealLine(null);
           }}
         />
       </div>

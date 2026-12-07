@@ -12,7 +12,8 @@ import { Camera } from "../camera/Camera";
 import { CameraAnimation } from "../camera/CameraAnimation";
 import { CameraController } from "../camera/CameraController";
 import { FileSpatialIndex, rectContainsPoint, rectsIntersect } from "../layout/SpatialIndex";
-import { TreemapLayoutStrategy } from "../layout/TreemapLayoutStrategy";
+import { IncrementalTreemapLayoutStrategy } from "../layout/IncrementalTreemapLayoutStrategy";
+import { LayoutCancelledError, LayoutRunner } from "../layout/LayoutRunner";
 import { resolveLod } from "../lod/lod";
 import { MapRenderer } from "../renderer/MapRenderer";
 import { CANVAS_BACKGROUND } from "../renderer/theme";
@@ -22,11 +23,13 @@ export interface MapEngineCallbacks {
   readonly onSnapshot: (snapshot: MapSnapshot) => void;
   readonly onSelection: (selection: MapSelection | null) => void;
   readonly onLayout: (layout: LayoutResult, dataset: CodeMapDataset) => void;
+  readonly onLayoutStatus?: (busy: boolean) => void;
   readonly onError: (message: string) => void;
 }
 
 export interface MapEngineOptions {
   readonly layoutStrategy?: LayoutStrategy;
+  readonly useLayoutWorker?: boolean;
   readonly maxDevicePixelRatio?: number;
 }
 
@@ -51,7 +54,7 @@ export class MapEngine {
   private readonly camera = new Camera();
   private readonly animation = new CameraAnimation();
   private readonly fps = new FpsMeter();
-  private readonly layoutStrategy: LayoutStrategy;
+  private readonly layoutRunner: LayoutRunner;
   private readonly callbacks: MapEngineCallbacks;
   private readonly maxDevicePixelRatio: number;
 
@@ -78,6 +81,7 @@ export class MapEngine {
   private lastSnapshotAt = 0;
   private hoveredId: string | null = null;
   private selection: MapSelection | null = null;
+  private layoutRequestId = 0;
 
   constructor(
     private readonly host: HTMLElement,
@@ -85,7 +89,12 @@ export class MapEngine {
     options: MapEngineOptions = {},
   ) {
     this.callbacks = callbacks;
-    this.layoutStrategy = options.layoutStrategy ?? new TreemapLayoutStrategy();
+    const fallbackStrategy =
+      options.layoutStrategy ?? new IncrementalTreemapLayoutStrategy();
+    this.layoutRunner = new LayoutRunner({
+      fallbackStrategy,
+      useWorker: options.useLayoutWorker ?? options.layoutStrategy === undefined,
+    });
     this.maxDevicePixelRatio = options.maxDevicePixelRatio ?? 2;
   }
 
@@ -151,8 +160,41 @@ export class MapEngine {
       return;
     }
 
+    const requestId = ++this.layoutRequestId;
+    this.callbacks.onLayoutStatus?.(true);
+    this.layoutRunner
+      .compute(dataset)
+      .then((layout) => {
+        if (this.destroyed || requestId !== this.layoutRequestId) return;
+        this.applyLayout(dataset, layout, options);
+      })
+      .catch((error: unknown) => {
+        if (this.destroyed || requestId !== this.layoutRequestId) return;
+        if (error instanceof LayoutCancelledError) return;
+        try {
+          const layout = this.layoutRunner.computeSync(dataset);
+          this.applyLayout(dataset, layout, options);
+        } catch (fallbackError) {
+          this.callbacks.onError(
+            "Calcul de la carte impossible : " +
+              (fallbackError instanceof Error ? fallbackError.message : String(fallbackError)),
+          );
+        }
+      })
+      .finally(() => {
+        if (!this.destroyed && requestId === this.layoutRequestId) {
+          this.callbacks.onLayoutStatus?.(false);
+        }
+      });
+  }
+
+  private applyLayout(
+    dataset: CodeMapDataset,
+    layout: LayoutResult,
+    options: DatasetLoadOptions,
+  ): void {
+    if (!this.renderer) return;
     const previousSelection = options.preserveSelection ? this.selection : null;
-    const layout = this.layoutStrategy.compute(dataset);
     const buildStarted = performance.now();
     const spatialIndex = new FileSpatialIndex(layout.files, layout.bounds);
     this.renderer.setLayout(layout, dataset);
@@ -272,6 +314,8 @@ export class MapEngine {
   destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
+    this.layoutRequestId += 1;
+    this.layoutRunner.destroy();
 
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
@@ -348,6 +392,8 @@ export class MapEngine {
       totalFolders: dataset.stats.folders,
       frameRate: this.fps.fps,
       layoutMs: layout.durationMs,
+      layoutMode: layout.mode ?? "full",
+      layoutSource: layout.source ?? "unknown",
       buildMs: this.buildMs,
       chunksVisible: this.chunksVisible,
       chunksTotal: this.renderer?.getChunkCount() ?? 0,

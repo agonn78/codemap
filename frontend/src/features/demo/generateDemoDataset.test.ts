@@ -89,6 +89,6 @@ describe("generateDemoDataset", () => {
 
   it("rejects invalid file counts", () => {
     expect(() => generateDemoDataset({ files: 0 })).toThrow();
-    expect(() => generateDemoDataset({ files: 100_000 })).toThrow();
+    expect(() => generateDemoDataset({ files: 500_001 })).toThrow();
   });
 });

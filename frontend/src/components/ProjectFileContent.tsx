@@ -12,6 +12,7 @@ export interface ProjectFileContentProps {
   readonly file: FileNode;
   readonly dataset: CodeMapDataset | null;
   readonly project: ProjectSummary | null;
+  readonly revealLine?: number;
 }
 
 export function ProjectFileContent(props: ProjectFileContentProps): ReactNode {
@@ -71,7 +72,11 @@ export function ProjectFileContent(props: ProjectFileContentProps): ReactNode {
       ) : (
         <>
           <Suspense fallback={<div className={styles.editorPlaceholder}>Chargement de l'éditeur…</div>}>
-            <FileViewer file={props.file} value={fileContent.content} />
+            <FileViewer
+              file={props.file}
+              value={fileContent.content}
+              revealLine={props.revealLine}
+            />
           </Suspense>
           {response.truncated ? (
             <div className={styles.truncated}>

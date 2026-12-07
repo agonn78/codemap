@@ -309,7 +309,11 @@ Deux niveaux : dossiers par défaut et motifs personnalisés.
 - Table **preferences** : panneau, caméra/zoom par projet, autres préférences UI.
 - La caméra est sauvegardée au plus toutes les 2,5 s et restaurée après rechargement du projet.
 - Au démarrage sans **--root**, le backend reprend le dernier projet si **--resume** est actif (par défaut).
-- Le contenu des fichiers n'est jamais stocké.
+- Le contenu des fichiers n'est pas stocké dans la base des préférences.
+- Depuis la mission 004, un index de recherche local (`codemap-index.db`) stocke
+  une copie plafonnée du contenu texte et des symboles extraits. Cet index reste
+  dans le répertoire de données de l'application, est reconstructible et n'est
+  jamais transmis sur le réseau.
 
 ### Distribution
 
@@ -335,3 +339,61 @@ Deux niveaux : dossiers par défaut et motifs personnalisés.
 - l'API n'a pas d'authentification : elle est strictement loopback.
 - Les hard links sont indistinguables d'un fichier ordinaire.
 - Le frontend n'a pas été validé au-delà de plusieurs dizaines de milliers de nœuds ; le rendu 10 000 reste la cible de référence.
+
+
+## Mission 003 — layout incrémental et rendu différentiel
+
+- `IncrementalTreemapLayoutStrategy` conserve les rectangles des sous-arbres
+  inchangés et ne re-place que les sous-arbres modifiés, dans leur rectangle de
+  contenu existant. Le layout reste donc stable visuellement entre deux mises à
+  jour.
+- Le calcul s'exécute dans un Web Worker dédié (`layout.worker.ts`) avec des
+  messages versionnés (`layoutProtocol.ts`). `LayoutRunner` gère le cycle de vie,
+  ignore les réponses obsolètes et annule un calcul en terminant puis recréant le
+  worker.
+- `MapEngine` applique le résultat de façon asynchrone et expose `layoutSource`
+  (`sync`/`worker`) et `layoutMode` (`full`/`incremental`) pour le diagnostic.
+- `MapRenderer` cache les chunks de fichiers : seuls les chunks dont la
+  géométrie a changé sont reconstruits ; les dossiers sont reconstruits à moindre
+  coût.
+- Le générateur de démonstration et les tests de stress couvrent 10k à 500k
+  fichiers.
+
+## Mission 004 — index de recherche
+
+- Nouveau paquet `backend/internal/search` : schéma FTS5, documents, recherche
+  tokens/phrase/regex, extraits, élagage.
+- L'index vit dans une base SQLite distincte pour ne pas sérialiser les écritures
+  avec les préférences et `/api/health`.
+- `backend/internal/project/indexer.go` planifie l'indexation après publication
+  du snapshot. Il copie les métadonnées hors verrou, lit les fichiers dans des
+  goroutines ouvrières et écrit par lots.
+- L'indexation est incrémentale : contrôle `taille + mtime_ns`, relecture forcée
+  sur événement `write`, élagage des fichiers disparus ou nouvellement exclus.
+- Le manager expose `SearchContent`, `SearchStatus` et `RebuildSearch` ; le
+  serveur HTTP ajoute les routes correspondantes et un champ `search` dans
+  `/api/health`.
+
+## Mission 005 — intelligence de code
+
+- `backend/internal/intel` contient les contrats (symboles, imports, graphe), le
+  stockage SQLite, les analyseurs et le résolveur d'imports.
+- L'analyseur Go utilise `go/parser`/`go/ast` (exactitude syntaxique) ; les
+  autres langages utilisent des analyseurs lexicaux ou basés sur l'indentation,
+  avec une confiance déclarée.
+- Les résultats sont stockés dans la même base que l'index de recherche et
+  invalidés par hash de contenu + version d'analyseur.
+- La résolution d'imports produit des arêtes explicites : fichier, paquet,
+  externe ou non résolu, avec raison et confiance de résolution.
+- L'API expose symboles par fichier, recherche de symboles, dépendances par
+  fichier et sous-graphe borné ; le panneau latéral affiche ces informations.
+
+## Isolation et ordre des verrous
+
+- Les verrous du manager (`mu`, `scanMu`) et l'index ne sont jamais imbriqués :
+  le manager copie les données nécessaires puis relâche ses verrous avant toute
+  lecture disque ou requête d'index.
+- Les résultats d'index sont revalidés contre le snapshot actif (identifiant et
+  chemin) avant d'être renvoyés au client.
+- L'index est reconstructible : une base supprimée ou corrompue est recréée sans
+  toucher aux projets ni aux préférences.

@@ -1,5 +1,10 @@
 import type {
   ContentResponse,
+  ContentSearchResponse,
+  DependencyGraph,
+  FileDependenciesResponse,
+  FileSymbolsResponse,
+  IndexStatus,
   OpenProjectResponse,
   PickResult,
   ProjectExclusionsResponse,
@@ -128,6 +133,57 @@ export function searchProject(
   const params = new URLSearchParams({ q: query, limit: String(limit) });
   if (extension) params.set("ext", extension);
   return requestJson<SearchResponse>("/api/v1/search?" + params.toString(), undefined, 5_000);
+}
+
+export function searchContent(
+  query: string,
+  extension: string,
+  options: { readonly regex?: boolean; readonly limit?: number } = {},
+): Promise<ContentSearchResponse> {
+  const params = new URLSearchParams({
+    q: query,
+    limit: String(options.limit ?? 50),
+  });
+  if (extension) params.set("ext", extension);
+  if (options.regex) params.set("regex", "true");
+  return requestJson<ContentSearchResponse>(
+    "/api/v1/search/content?" + params.toString(),
+    undefined,
+    15_000,
+  );
+}
+
+export function fetchFileSymbols(fileId: string): Promise<FileSymbolsResponse> {
+  return requestJson<FileSymbolsResponse>("/api/v1/files/" + encodeURIComponent(fileId) + "/symbols", undefined, 8_000);
+}
+
+export function fetchFileDependencies(fileId: string): Promise<FileDependenciesResponse> {
+  return requestJson<FileDependenciesResponse>(
+    "/api/v1/files/" + encodeURIComponent(fileId) + "/dependencies",
+    undefined,
+    8_000,
+  );
+}
+
+export function fetchDependencyGraph(
+  fileId: string,
+  direction: "out" | "in" | "both" = "both",
+  depth = 1,
+): Promise<DependencyGraph> {
+  const params = new URLSearchParams({ focus: fileId, direction, depth: String(depth) });
+  return requestJson<DependencyGraph>("/api/v1/graph/dependencies?" + params.toString(), undefined, 12_000);
+}
+
+export function fetchIndexStatus(): Promise<IndexStatus> {
+  return requestJson<IndexStatus>("/api/v1/index/status", undefined, 5_000);
+}
+
+export function rebuildIndex(): Promise<IndexStatus> {
+  return requestJson<IndexStatus>(
+    "/api/v1/index/rebuild",
+    { method: "POST", body: "{}" },
+    10_000,
+  );
 }
 
 export function refreshProject(): Promise<OpenProjectResponse> {

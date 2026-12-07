@@ -30,6 +30,8 @@ export interface MapSnapshot {
   readonly totalFolders: number;
   readonly frameRate: number;
   readonly layoutMs: number;
+  readonly layoutMode: "full" | "incremental";
+  readonly layoutSource: "worker" | "main" | "unknown";
   readonly buildMs: number;
   readonly chunksVisible: number;
   readonly chunksTotal: number;

@@ -298,6 +298,10 @@ const LANGUAGE_BY_KIND: Readonly<Record<FileKind, string>> = {
   python: "Python",
   php: "PHP",
   csharp: "C#",
+  java: "Java",
+  rust: "Rust",
+  c: "C",
+  cpp: "C++",
   json: "JSON",
   yaml: "YAML",
   markdown: "Markdown",
@@ -317,6 +321,10 @@ const SIZE_RANGES: Readonly<Record<FileKind, readonly [number, number]>> = {
   python: [500, 26_000],
   php: [600, 22_000],
   csharp: [700, 30_000],
+  java: [680, 28_000],
+  rust: [640, 24_000],
+  c: [500, 18_000],
+  cpp: [560, 22_000],
   json: [120, 12_000],
   yaml: [150, 9_000],
   markdown: [250, 14_000],
@@ -464,8 +472,8 @@ export function generateDemoDataset(options: DemoOptions = {}): CodeMapDataset {
   if (!Number.isInteger(requestedFiles) || requestedFiles < 1) {
     throw new Error("Le nombre de fichiers doit être un entier positif.");
   }
-  if (requestedFiles > 50_000) {
-    throw new Error("Le générateur est limité à 50 000 fichiers.");
+  if (requestedFiles > 500_000) {
+    throw new Error("Le générateur est limité à 500 000 fichiers.");
   }
 
   const seed = options.seed ?? DEFAULT_DEMO_SEED;
@@ -524,7 +532,10 @@ export function generateDemoDataset(options: DemoOptions = {}): CodeMapDataset {
     }
   }
 
-  const folderTarget = 440;
+  const folderTarget = Math.min(
+    12_000,
+    Math.max(440, Math.round(440 * Math.pow(requestedFiles / 10_000, 0.58))),
+  );
   let frontier: DraftFolder[] = [...moduleFolders];
   let guard = 0;
   while (folders.length < folderTarget && frontier.length > 0 && guard < 12) {

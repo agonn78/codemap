@@ -2,7 +2,9 @@
 
 **CodeMap** cartographie un dossier réel de votre ordinateur comme une carte navigable : dossiers, fichiers, contenu et recherche, sans quitter le local. L'application est strictement en lecture seule.
 
-Mission 002 terminée : le moteur PixiJS de la mission 001 est maintenant alimenté par un scanner Go sécurisé, et le contenu réel des fichiers s'ouvre dans CodeMirror 6.
+Missions 003 à 005 terminées : cartes de 100 000+ fichiers avec layout
+incrémental en Web Worker, recherche plein texte locale (FTS5) et intelligence
+syntaxique (symboles, imports, graphe de dépendances).
 
 ![CodeMap avec un vrai fichier sélectionné](docs/img/mission2-file.png)
 
@@ -14,12 +16,15 @@ Mission 002 terminée : le moteur PixiJS de la mission 001 est maintenant alimen
 - **Contenu réel** : lecture UTF-8 dans CodeMirror 6, numéros de ligne, coloration syntaxique, sélection, recherche dans le fichier.
 - **Binaires** : détection par extension, NUL, UTF-16 ou UTF-8 invalide ; jamais interprétés comme du texte.
 - **Fichiers volumineux** : lecture par blocs de 512 Kio, aperçu plafonné à 4 Mio avec bouton **Charger la suite**.
-- **Recherche** : par nom et chemin, insensible à la casse, filtre par extension, sélection et cadrage caméra.
+- **Recherche** : par nom et chemin, ou dans le contenu indexé (tokens, phrase, regex), extraits et navigation à la ligne.
+- **Intelligence de code** : symboles et imports par fichier, recherche de symboles, mini-graphe de dépendances ; AST Go exact, analyse lexicale déclarée pour les autres langages.
+- **Très grandes cartes** : 100 000 à 500 000 fichiers, layout incrémental stable, calcul en Web Worker, rendu différentiel.
 - **Temps réel** : fsnotify ; une modification de fichier met à jour les métadonnées sans reconstruire la carte, une création/suppression déclenche une réconciliation ciblée et un rafraîchissement de l'arbre.
 - **Persistance SQLite** : dernier projet, projets récents, exclusions, caméra, zoom, panneau.
 - **Distribution unique** : frontend compilé embarqué dans le binaire Go via embed.FS ; un seul exécutable local, loopback uniquement.
 
-La démonstration de 10 000 fichiers reste disponible via **Démo 10 000** pour tester le moteur sans ouvrir de dossier.
+La démonstration reste disponible via **Démo 10 000** ; le paramètre
+`?demo=500000` charge une carte de stress.
 
 ## Démarrage
 

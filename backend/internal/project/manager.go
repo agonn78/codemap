@@ -11,7 +11,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/codemap-dev/codemap/backend/internal/intel"
 	"github.com/codemap-dev/codemap/backend/internal/realtime"
+	"github.com/codemap-dev/codemap/backend/internal/search"
 	"github.com/codemap-dev/codemap/backend/internal/store"
 	"github.com/codemap-dev/codemap/backend/internal/watcher"
 )
@@ -22,6 +24,9 @@ type ManagerOptions struct {
 	MaxNodes          int
 	MaxDepth          int
 	ContentChunkBytes int64
+	IndexMaxFileBytes int64
+	IndexMaxBytes     int64
+	IndexWorkers      int
 }
 
 type watchEvent struct {
@@ -30,12 +35,17 @@ type watchEvent struct {
 }
 
 type Manager struct {
-	ctx    context.Context
-	cancel context.CancelFunc
-	store  *store.Store
-	hub    *realtime.Hub
-	logger *slog.Logger
-	opts   ManagerOptions
+	ctx         context.Context
+	cancel      context.CancelFunc
+	store       *store.Store
+	hub         *realtime.Hub
+	logger      *slog.Logger
+	opts        ManagerOptions
+	searchIndex *search.Index
+	intelStore  *intel.Store
+	indexMu     sync.Mutex
+	indexCancel context.CancelFunc
+	indexWG     sync.WaitGroup
 
 	scanMu   sync.Mutex
 	mu       sync.RWMutex
@@ -74,16 +84,47 @@ func NewManager(parent context.Context, st *store.Store, hub *realtime.Hub, logg
 	if options.ContentChunkBytes <= 0 {
 		options.ContentChunkBytes = 512 * 1024
 	}
+	if options.IndexMaxFileBytes <= 0 {
+		options.IndexMaxFileBytes = 1 * 1024 * 1024
+	}
+	if options.IndexMaxBytes <= 0 {
+		options.IndexMaxBytes = 512 * 1024 * 1024
+	}
+	if options.IndexWorkers <= 0 {
+		options.IndexWorkers = 4
+	}
+	var searchIndex *search.Index
+	var indexErr error
+	if st.Path() == ":memory:" {
+		searchIndex, indexErr = search.New(st.DB(), logger)
+	} else {
+		indexPath := strings.TrimSuffix(st.Path(), filepath.Ext(st.Path())) + "-index.db"
+		searchIndex, indexErr = search.Open(indexPath, logger)
+	}
+	if indexErr != nil {
+		logger.Error("initialize content search", "error", indexErr)
+		searchIndex = nil
+	}
+	var intelStore *intel.Store
+	if searchIndex != nil {
+		if store, intelErr := intel.New(searchIndex.DB()); intelErr != nil {
+			logger.Error("initialize code intelligence", "error", intelErr)
+		} else {
+			intelStore = store
+		}
+	}
 	ctx, cancel := context.WithCancel(parent)
 	return &Manager{
-		ctx:     ctx,
-		cancel:  cancel,
-		store:   st,
-		hub:     hub,
-		logger:  logger,
-		opts:    options,
-		tokens:  make(map[string]tokenEntry),
-		pending: make(map[string]string),
+		ctx:         ctx,
+		cancel:      cancel,
+		store:       st,
+		hub:         hub,
+		logger:      logger,
+		opts:        options,
+		searchIndex: searchIndex,
+		intelStore:  intelStore,
+		tokens:      make(map[string]tokenEntry),
+		pending:     make(map[string]string),
 	}
 }
 
@@ -97,6 +138,19 @@ func (m *Manager) Close() {
 	activeWatcher := m.watcher
 	m.watcher = nil
 	m.mu.Unlock()
+
+	m.indexMu.Lock()
+	if m.indexCancel != nil {
+		m.indexCancel()
+		m.indexCancel = nil
+	}
+	m.indexMu.Unlock()
+	m.indexWG.Wait()
+	if m.searchIndex != nil {
+		if closeErr := m.searchIndex.Close(); closeErr != nil {
+			m.logger.Warn("close search index", "error", closeErr)
+		}
+	}
 
 	m.eventsMu.Lock()
 	if m.eventTimer != nil {
@@ -152,6 +206,7 @@ func (m *Manager) OpenPath(ctx context.Context, root string, custom []string) (*
 	}
 	m.persist(snapshot, exclusions)
 	m.startWatcher(snapshot.Summary.ID, canonical, exclusions)
+	m.scheduleIndex(snapshot)
 	m.broadcast("project.opened", snapshot.Summary)
 	return cloneSummary(&snapshot.Summary), nil
 }
@@ -218,6 +273,7 @@ func (m *Manager) refreshActive(ctx context.Context, expectedProjectID string) (
 	}
 	m.persist(snapshot, exclusions)
 	m.startWatcher(snapshot.Summary.ID, root, exclusions)
+	m.scheduleIndex(snapshot)
 	m.broadcast("project.refreshed", snapshot.Summary)
 	return cloneSummary(&snapshot.Summary), nil
 }
@@ -270,6 +326,7 @@ func (m *Manager) SetExclusions(ctx context.Context, projectID string, patterns 
 	}
 	m.persist(snapshot, exclusions)
 	m.startWatcher(projectID, root, exclusions)
+	m.scheduleIndex(snapshot)
 	m.broadcast("project.refreshed", snapshot.Summary)
 	return cloneSummary(&snapshot.Summary), nil
 }
@@ -483,6 +540,9 @@ func (m *Manager) processEvents(projectID string, events []watchEvent) {
 		"revision":  m.Revision(),
 		"nodes":     updated,
 	})
+	for _, event := range events {
+		m.scheduleFileReindex(projectID, event.Path)
+	}
 }
 
 func (m *Manager) updateFileMetadata(projectID, relative string) (*Node, error) {
@@ -506,6 +566,7 @@ func (m *Manager) updateFileMetadata(projectID, relative string) (*Node, error) 
 	delta := info.Size() - node.Size
 	node.Size = info.Size()
 	node.ModifiedAt = info.ModTime().UTC().Format(time.RFC3339)
+	node.MTimeNS = info.ModTime().UnixNano()
 	for parentID := node.ParentID; parentID != ""; {
 		parent := m.active.ByID[parentID]
 		if parent == nil {

@@ -17,6 +17,7 @@ export interface TopBarProps {
   readonly onLoadDemo: () => void;
   readonly onOpenProject: () => void;
   readonly onSelectSearchResult: (result: SearchResult) => void;
+  readonly demoFileCount: number;
 }
 
 export function TopBar(props: TopBarProps): ReactNode {
@@ -73,7 +74,9 @@ export function TopBar(props: TopBarProps): ReactNode {
           title="Charger le jeu de démonstration de 10 000 fichiers"
         >
           <span className={styles.demoDot} aria-hidden="true" />
-          {props.busy ? "Construction…" : "Démo 10 000"}
+          {props.busy
+            ? "Construction…"
+            : "Démo " + props.demoFileCount.toLocaleString("fr-FR")}
         </button>
         <button
           type="button"

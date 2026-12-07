@@ -14,6 +14,10 @@ const (
 	KindPython     Kind = "python"
 	KindPHP        Kind = "php"
 	KindCSharp     Kind = "csharp"
+	KindJava       Kind = "java"
+	KindRust       Kind = "rust"
+	KindC          Kind = "c"
+	KindCPP        Kind = "cpp"
 	KindJSON       Kind = "json"
 	KindYAML       Kind = "yaml"
 	KindMarkdown   Kind = "markdown"
@@ -45,6 +49,16 @@ var fileTypes = map[string]FileTypeInfo{
 	".pyi":    {KindPython, "Python"},
 	".php":    {KindPHP, "PHP"},
 	".cs":     {KindCSharp, "C#"},
+	".java":   {KindJava, "Java"},
+	".rs":     {KindRust, "Rust"},
+	".c":      {KindC, "C"},
+	".h":      {KindC, "C"},
+	".cc":     {KindCPP, "C++"},
+	".cpp":    {KindCPP, "C++"},
+	".cxx":    {KindCPP, "C++"},
+	".hpp":    {KindCPP, "C++"},
+	".hh":     {KindCPP, "C++"},
+	".hxx":    {KindCPP, "C++"},
 	".json":   {KindJSON, "JSON"},
 	".jsonc":  {KindJSON, "JSON"},
 	".json5":  {KindJSON, "JSON"},

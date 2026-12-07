@@ -224,6 +224,94 @@ Binaire :
 }
 ~~~
 
+## Recherche de contenu
+
+### GET /api/v1/search/content?q=needle&ext=.ts&limit=40&offset=0
+
+Également accessible via `GET /api/v1/search?scope=content`.
+
+- **q** : 1 à 256 caractères (obligatoire).
+- **ext**, **language**, **folder** : filtres facultatifs ; le dossier est un
+  chemin relatif validé.
+- **regex=true** ou **mode=regex** : expression RE2, longueur bornée.
+- **limit** : 1 à 100 ; **offset** : 0 à 1000.
+- Délai serveur : 10 s. Aucun identifiant de projet n'est accepté.
+
+~~~json
+{
+  "query": "needle",
+  "ext": ".ts",
+  "language": "",
+  "folder": "src",
+  "regex": false,
+  "total": 2,
+  "offset": 0,
+  "limit": 40,
+  "truncated": false,
+  "index": {"projectId": "p_...", "state": "ready", "indexed": 38211, "total": 38211, "skipped": 0, "bytes": 40291334},
+  "results": [
+    {"file": {"id": "f_...", "type": "file", "name": "main.ts", "path": "src/main.ts"},
+     "snippet": "const [[needle]] = 1;", "line": 12, "lineCount": 220, "score": -1.2}
+  ]
+}
+~~~
+
+### GET /api/v1/index/status
+
+Renvoie l'état de l'index du projet actif (voir `SEARCH.md`).
+
+### POST /api/v1/index/rebuild
+
+Vide l'index du projet actif et relance une indexation complète. Réponse 202 avec
+l'état `indexing`.
+
+## Intelligence de code
+
+### GET /api/v1/files/{id}/symbols
+
+~~~json
+{
+  "fileId": "f_...",
+  "path": "internal/server.go",
+  "language": "Go",
+  "symbols": [
+    {"name": "Serve", "kind": "method", "language": "Go", "line": 42, "endLine": 58,
+     "container": "Server", "signature": "func (s *Server) Serve()", "method": "go-ast", "confidence": 0.98}
+  ]
+}
+~~~
+
+### GET /api/v1/symbols?q=server&limit=50
+
+Recherche insensible à la casse sur le nom des symboles du projet actif
+(`limit` 1 à 200).
+
+### GET /api/v1/files/{id}/dependencies
+
+Liste les imports sortants, résolus ou non :
+
+~~~json
+{
+  "fileId": "f_...",
+  "path": "cmd/main.go",
+  "dependencies": [
+    {"fromFileId": "f_...", "fromPath": "cmd/main.go", "specifier": "internal/project",
+     "kind": "import", "line": 7, "targetKind": "package", "toPath": "internal/project",
+     "external": false, "resolved": true, "confidence": 0.98, "resolutionConfidence": 0.55, "method": "go-ast"}
+  ]
+}
+~~~
+
+### GET /api/v1/graph/dependencies?focus=f_...&direction=both&depth=2
+
+- **direction** : `out`, `in`, `both` (défaut `both`).
+- **depth** : 1 à 4.
+- **focus** : identifiant de fichier ou chemin relatif ; par défaut, premier
+  fichier du snapshot.
+
+Le graphe est plafonné (2 000 nœuds, 4 000 arêtes) et renvoie `truncated`.
+Chaque nœud porte `kind` : `file`, `package` ou `external`.
+
 ## Préférences
 
 ### GET /api/preferences

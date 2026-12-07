@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/codemap-dev/codemap/backend/internal/project"
 	"github.com/codemap-dev/codemap/backend/internal/realtime"
@@ -207,6 +208,72 @@ func TestV1ProjectOpenTreeContentSearchFlow(t *testing.T) {
 		if node.Path == "debug.log" {
 			t.Fatal("excluded node still present")
 		}
+	}
+}
+
+func waitForIndexReady(t *testing.T, manager *project.Manager) {
+	t.Helper()
+	for attempt := 0; attempt < 80; attempt++ {
+		status := manager.SearchStatus()
+		if status.State == "ready" && status.Indexed >= 1 {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatalf("index not ready: %+v", manager.SearchStatus())
+}
+
+func TestV1ContentSearchIndexStatusAndRebuild(t *testing.T) {
+	ts, manager, root := newProjectAPI(t)
+	writeProjectFile(t, root, "searchme.txt", "alpha\nunique needle phrase\nomega\n")
+	pick, err := manager.RegisterPickedPath(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status := postJSON(t, ts.URL+"/api/v1/projects/open", `{"token":"`+pick.Token+`"}`, nil); status != http.StatusOK {
+		t.Fatalf("open: %d", status)
+	}
+	waitForIndexReady(t, manager)
+
+	var status map[string]any
+	if code := getJSON(t, ts.URL+"/api/v1/index/status", &status); code != http.StatusOK {
+		t.Fatalf("status: %d", code)
+	}
+	if status["state"] != "ready" {
+		t.Fatalf("unexpected status: %+v", status)
+	}
+
+	var content project.ContentSearchResponse
+	if code := getJSON(t, ts.URL+"/api/v1/search/content?q=needle&ext=.txt&limit=10", &content); code != http.StatusOK {
+		t.Fatalf("content search: %d", code)
+	}
+	if len(content.Results) != 1 || content.Results[0].Node.Path != "searchme.txt" {
+		t.Fatalf("unexpected content results: %+v", content)
+	}
+	if content.Results[0].Line != 2 || !strings.Contains(content.Results[0].Snippet, "needle") {
+		t.Fatalf("unexpected snippet: %+v", content.Results[0])
+	}
+
+	var scoped project.ContentSearchResponse
+	if code := getJSON(t, ts.URL+"/api/v1/search?scope=content&q=unique&limit=10", &scoped); code != http.StatusOK {
+		t.Fatalf("scoped search: %d", code)
+	}
+	if len(scoped.Results) != 1 {
+		t.Fatalf("scoped missing: %+v", scoped)
+	}
+
+	var regex project.ContentSearchResponse
+	if code := getJSON(t, ts.URL+"/api/v1/search/content?q=unique.*needle&regex=true&limit=10", &regex); code != http.StatusOK || len(regex.Results) != 1 {
+		t.Fatalf("regex request: %d %+v", code, regex)
+	}
+
+	var rebuilt map[string]any
+	if code := postJSON(t, ts.URL+"/api/v1/index/rebuild", "{}", &rebuilt); code != http.StatusAccepted {
+		t.Fatalf("rebuild: %d %+v", code, rebuilt)
+	}
+	waitForIndexReady(t, manager)
+	if code := getJSON(t, ts.URL+"/api/v1/search/content?q=omega&limit=10", &content); code != http.StatusOK || len(content.Results) != 1 {
+		t.Fatalf("search after rebuild: %d %+v", code, content)
 	}
 }
 

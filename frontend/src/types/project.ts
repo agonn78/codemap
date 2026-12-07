@@ -77,6 +77,42 @@ export interface ContentResponse {
   readonly message?: string;
 }
 
+export interface IndexStatus {
+  readonly projectId: string;
+  readonly state: "idle" | "indexing" | "ready" | "cancelled" | "unavailable";
+  readonly indexed: number;
+  readonly total: number;
+  readonly skipped: number;
+  readonly bytes: number;
+  readonly startedAt?: string;
+  readonly finishedAt?: string;
+  readonly current?: string;
+  readonly error?: string;
+  readonly truncated?: boolean;
+}
+
+export interface ContentSearchHit {
+  readonly file: PageFileNode;
+  readonly snippet: string;
+  readonly line: number;
+  readonly lineCount: number;
+  readonly score: number;
+}
+
+export interface ContentSearchResponse {
+  readonly query: string;
+  readonly ext: string;
+  readonly language: string;
+  readonly folder: string;
+  readonly regex: boolean;
+  readonly total: number;
+  readonly offset: number;
+  readonly limit: number;
+  readonly truncated: boolean;
+  readonly index: IndexStatus;
+  readonly results: readonly ContentSearchHit[];
+}
+
 export interface SearchResponse {
   readonly query: string;
   readonly ext: string;
@@ -106,4 +142,80 @@ export interface ProjectLoadProgress {
   readonly loaded: number;
   readonly total: number;
   readonly message: string;
+}
+
+export interface FileSymbol {
+  readonly name: string;
+  readonly kind: string;
+  readonly language: string;
+  readonly line: number;
+  readonly endLine: number;
+  readonly container?: string;
+  readonly signature?: string;
+  readonly method: "go-ast" | "lexical" | "indentation" | string;
+  readonly confidence: number;
+}
+
+export interface FileSymbolsResponse {
+  readonly fileId: string;
+  readonly path: string;
+  readonly language: string;
+  readonly symbols: readonly FileSymbol[];
+}
+
+export interface SymbolHit {
+  readonly fileId: string;
+  readonly path: string;
+  readonly language: string;
+  readonly symbol: FileSymbol;
+}
+
+export interface Dependency {
+  readonly fromFileId: string;
+  readonly fromPath: string;
+  readonly specifier: string;
+  readonly kind: string;
+  readonly line: number;
+  readonly toFileId?: string;
+  readonly toPath?: string;
+  readonly targetKind: "file" | "package" | "external" | "unresolved";
+  readonly external: boolean;
+  readonly resolved: boolean;
+  readonly reason?: string;
+  readonly confidence: number;
+  readonly resolutionConfidence: number;
+  readonly method: string;
+}
+
+export interface FileDependenciesResponse {
+  readonly fileId: string;
+  readonly path: string;
+  readonly dependencies: readonly Dependency[];
+}
+
+export interface DependencyGraphNode {
+  readonly id: string;
+  readonly path?: string;
+  readonly name: string;
+  readonly kind: "file" | "package" | "external";
+  readonly language?: string;
+  readonly external?: boolean;
+}
+
+export interface DependencyGraphEdge {
+  readonly from: string;
+  readonly to: string;
+  readonly kind: string;
+  readonly resolved: boolean;
+  readonly external: boolean;
+  readonly confidence: number;
+}
+
+export interface DependencyGraph {
+  readonly focus: string;
+  readonly direction: string;
+  readonly depth: number;
+  readonly nodes: readonly DependencyGraphNode[];
+  readonly edges: readonly DependencyGraphEdge[];
+  readonly truncated: boolean;
 }

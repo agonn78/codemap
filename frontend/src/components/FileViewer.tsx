@@ -17,7 +17,8 @@ import { markdown } from "@codemirror/lang-markdown";
 import { sql } from "@codemirror/lang-sql";
 import { php } from "@codemirror/lang-php";
 import { go } from "@codemirror/legacy-modes/mode/go";
-import { csharp } from "@codemirror/legacy-modes/mode/clike";
+import { c, cpp, csharp, java } from "@codemirror/legacy-modes/mode/clike";
+import { rust } from "@codemirror/legacy-modes/mode/rust";
 import { powerShell } from "@codemirror/legacy-modes/mode/powershell";
 import { shell } from "@codemirror/legacy-modes/mode/shell";
 import { yaml } from "@codemirror/legacy-modes/mode/yaml";
@@ -27,6 +28,7 @@ import styles from "./FileViewer.module.css";
 export interface FileViewerProps {
   readonly file: FileNode;
   readonly value: string;
+  readonly revealLine?: number;
 }
 
 const editorTheme = EditorView.theme(
@@ -122,6 +124,22 @@ export function FileViewer(props: FileViewerProps): ReactNode {
     }
   }, [props.value]);
 
+  useEffect(() => {
+    if (!props.revealLine) return;
+    const view = viewRef.current;
+    if (!view) return;
+    const lineNumber = Math.min(
+      Math.max(1, props.revealLine),
+      Math.max(1, view.state.doc.lines),
+    );
+    const position = view.state.doc.line(lineNumber).from;
+    view.dispatch({
+      selection: { anchor: position },
+      effects: EditorView.scrollIntoView(position, { y: "center" }),
+    });
+    view.focus();
+  }, [props.revealLine, props.value]);
+
   return (
     <div
       className={styles.viewer}
@@ -144,6 +162,10 @@ function languageExtension(file: FileNode): Extension {
   if (file.language === "SQL") return sql();
   if (file.language === "Go") return StreamLanguage.define(go);
   if (file.language === "C#") return StreamLanguage.define(csharp);
+  if (file.language === "Java") return StreamLanguage.define(java);
+  if (file.language === "Rust") return StreamLanguage.define(rust);
+  if (file.language === "C++") return StreamLanguage.define(cpp);
+  if (file.language === "C") return StreamLanguage.define(c);
   if (file.language === "PowerShell") return StreamLanguage.define(powerShell);
   if (file.language === "Shell") return StreamLanguage.define(shell);
   if (file.language === "YAML") return StreamLanguage.define(yaml);

@@ -215,3 +215,57 @@ Le scan reste synchrone, mais il est rapide sur un volume de 38 000 fichiers. Le
 7. Le sélecteur natif Linux exige Zenity ou KDialog.
 8. La recherche est limitée aux noms et chemins.
 9. Les hard links ne sont pas détectés comme sortant de la racine ; les symlinks le sont.
+
+
+## Mission 003 — layout incrémental et très grandes cartes
+
+### Dataset de stress
+
+Le générateur accepte désormais `?demo=10000` jusqu'à `?demo=500000`. La suite
+`frontend/src/canvas/stress.test.ts` (activée par `CODEMAP_STRESS=1`) mesure la
+génération, le layout, l'index spatial, un ajout incrémental et le tas.
+
+Commande :
+
+~~~powershell
+cd frontend
+$env:CODEMAP_STRESS='1'; npx vitest run src/canvas/stress.test.ts
+~~~
+
+| Fichiers | Génération | Layout worker | Index | Ajout incrémental | Tas |
+| --- | --- | --- | --- | --- | --- |
+| 100 000 | 192,4 ms | 127,3 ms | 8,4 ms | 26,9 ms | 127,6 Mo |
+| 250 000 | 637,8 ms | 415,5 ms | 15,0 ms | 124,7 ms | 228,6 Mo |
+| 500 000 | 1711,3 ms | 644,8 ms | 21,2 ms | 320,5 ms | 707,2 Mo |
+
+### Mesures navigateur (CDP)
+
+| Fichiers | Prêt | Layout worker | Construction chunks | Pan p95 | Max | Frames >20 ms | Tas |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 100 000 | 1,886 s | 180 ms | 116 ms | 16,8 ms | 17,0 ms | 0 | 112,5 Mo |
+| 500 000 | 7,409 s | 1013,8 ms | 697 ms | 16,8 ms | 17,2 ms | 0 | 409,7 Mo |
+
+Captures : `docs/img/mission3-100k.png`, `docs/img/mission3-500k.png`.
+
+### Interprétation
+
+- Le layout est stable : les dossiers inchangés ne bougent pas lors d'un ajout.
+- Le worker supprime les pics sur le thread principal ; le rendu différentiel
+  évite de reconstruire tous les chunks.
+- À 500k, le coût dominant est la génération du dataset et la mémoire du modèle,
+  pas le pan à zoom intermédiaire. Le zoom initial est borné au minimum (0,008).
+
+## Mission 004 — indexation du contenu
+
+L'indexation s'exécute après l'ouverture du projet, sans bloquer le démarrage.
+Les mesures ci-dessous proviennent des tests backend sur un petit dépôt et ne
+prétendent pas représenter 100k fichiers indexés.
+
+- Écriture par lots de 64 documents : une transaction par lot, ce qui évite un
+  fsync par fichier.
+- Contrôle incrémental `taille + mtime_ns` : un rafraîchissement sans changement
+  ne relit aucun fichier.
+- Budget mémoire : contenu plafonné à 1 Mio par fichier, budget total paramétrable.
+
+Une mesure à grande échelle de l'indexation reste à produire séparément ; elle
+dépend du disque et du nombre de fichiers texte du dépôt.

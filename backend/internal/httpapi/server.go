@@ -15,6 +15,7 @@ import (
 	"github.com/codemap-dev/codemap/backend/internal/localnet"
 	"github.com/codemap-dev/codemap/backend/internal/project"
 	"github.com/codemap-dev/codemap/backend/internal/realtime"
+	"github.com/codemap-dev/codemap/backend/internal/search"
 	"github.com/codemap-dev/codemap/backend/internal/store"
 )
 
@@ -77,6 +78,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/files/{id}", s.handleFile)
 	mux.HandleFunc("GET /api/v1/files/{id}/content", s.handleFileContent)
 	mux.HandleFunc("GET /api/v1/search", s.handleSearch)
+	mux.HandleFunc("GET /api/v1/search/content", s.handleContentSearch)
+	mux.HandleFunc("GET /api/v1/files/{id}/symbols", s.handleFileSymbols)
+	mux.HandleFunc("GET /api/v1/files/{id}/dependencies", s.handleFileDependencies)
+	mux.HandleFunc("GET /api/v1/symbols", s.handleSymbolSearch)
+	mux.HandleFunc("GET /api/v1/graph/dependencies", s.handleDependencyGraph)
+	mux.HandleFunc("GET /api/v1/index/status", s.handleIndexStatus)
+	mux.HandleFunc("POST /api/v1/index/rebuild", s.handleIndexRebuild)
 	mux.HandleFunc("POST /api/v1/refresh", s.handleRefresh)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "route API inconnue")
@@ -107,8 +115,10 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"uptime":  time.Since(s.started).Round(time.Second).String(),
 		"clients": s.hub.ClientCount(),
 		"project": active,
+		"search":  s.projects.SearchStatus(),
 		"capabilities": []string{
 			"preferences", "projects", "tree", "file-content", "file-search",
+			"content-search", "symbols", "dependencies", "index-status",
 			"websocket", "filesystem-events", "embedded-ui",
 		},
 	})
@@ -300,6 +310,10 @@ func (s *Server) handleFileContent(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Get("scope") == "content" {
+		s.contentSearch(w, r)
+		return
+	}
 	query := strings.TrimSpace(r.URL.Query().Get("q"))
 	if len(query) > maxSearchQuery {
 		writeError(w, http.StatusBadRequest, "requête trop longue")
@@ -322,6 +336,66 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, response)
+}
+
+func (s *Server) handleContentSearch(w http.ResponseWriter, r *http.Request) {
+	s.contentSearch(w, r)
+}
+
+func (s *Server) contentSearch(w http.ResponseWriter, r *http.Request) {
+	query := strings.TrimSpace(r.URL.Query().Get("q"))
+	if query == "" || len(query) > maxSearchQuery {
+		writeError(w, http.StatusBadRequest, "requête invalide")
+		return
+	}
+	offset, err := intQuery(r, "offset", 0)
+	if err != nil || offset < 0 || offset > 1_000 {
+		writeError(w, http.StatusBadRequest, "offset invalide")
+		return
+	}
+	limit, err := intQuery(r, "limit", 50)
+	if err != nil || limit <= 0 || limit > 100 {
+		writeError(w, http.StatusBadRequest, "limit invalide")
+		return
+	}
+	folder := strings.Trim(r.URL.Query().Get("folder"), "/")
+	if folder != "" {
+		if err := project.ValidateRelative(folder); err != nil {
+			writeError(w, http.StatusBadRequest, "dossier invalide")
+			return
+		}
+	}
+	regex := r.URL.Query().Get("regex") == "true" || r.URL.Query().Get("mode") == "regex"
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	response, err := s.projects.SearchContent(ctx, query, search.Options{
+		Ext:      r.URL.Query().Get("ext"),
+		Language: r.URL.Query().Get("language"),
+		Folder:   folder,
+		Limit:    limit,
+		Offset:   offset,
+		Regex:    regex,
+	})
+	if err != nil {
+		writeProjectError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, response)
+}
+
+func (s *Server) handleIndexStatus(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.projects.SearchStatus())
+}
+
+func (s *Server) handleIndexRebuild(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	status, err := s.projects.RebuildSearch(ctx)
+	if err != nil {
+		writeProjectError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, status)
 }
 
 func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
@@ -423,6 +497,8 @@ func writeProjectError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusForbidden, "accès refusé")
 	case errors.Is(err, project.ErrToken):
 		writeError(w, http.StatusForbidden, "token expiré ou invalide")
+	case errors.Is(err, project.ErrSearch):
+		writeError(w, http.StatusServiceUnavailable, "index de recherche indisponible")
 	case errors.Is(err, project.ErrInvalid):
 		writeError(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, project.ErrTooLarge):

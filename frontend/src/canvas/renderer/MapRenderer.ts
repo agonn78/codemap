@@ -26,6 +26,7 @@ export interface RendererUpdateResult {
 }
 
 interface RenderChunk {
+  readonly key: string;
   readonly container: Container;
   readonly bounds: Rect;
   readonly fileCount: number;
@@ -53,6 +54,8 @@ export class MapRenderer {
   private readonly fileMeta: LabelPool;
 
   private chunks: RenderChunk[] = [];
+  private readonly chunkByKey = new Map<string, RenderChunk>();
+  private readonly fileBoxById = new Map<string, FileBox>();
   private boxes: ReadonlyMap<string, LayoutBox> = new Map();
   private dataset: CodeMapDataset | null = null;
   private selectionId: string | null = null;
@@ -96,13 +99,80 @@ export class MapRenderer {
   }
 
   setLayout(layout: LayoutResult, dataset: CodeMapDataset): void {
-    this.clearScene();
+    const sameProject =
+      this.dataset !== null &&
+      this.dataset.projectId === dataset.projectId &&
+      this.dataset.rootId === dataset.rootId &&
+      this.dataset.source === dataset.source &&
+      this.dataset.seed === dataset.seed;
+
+    if (!sameProject) {
+      this.clearScene();
+      this.dataset = dataset;
+      this.boxes = layout.boxes;
+      this.selectionId = null;
+      this.hoverId = null;
+      this.buildFolders(layout.folders);
+      this.buildFiles(layout.files);
+      return;
+    }
+
+    const affectedChunks = this.collectAffectedChunks(layout, dataset);
     this.dataset = dataset;
     this.boxes = layout.boxes;
-    this.selectionId = null;
-    this.hoverId = null;
+    this.clearFolders();
     this.buildFolders(layout.folders);
-    this.buildFiles(layout.files);
+
+    if (affectedChunks === null) {
+      this.clearFiles();
+      this.buildFiles(layout.files);
+      return;
+    }
+    if (affectedChunks.size > 0) {
+      this.rebuildChunks(affectedChunks, layout.files);
+    }
+  }
+
+  private collectAffectedChunks(
+    layout: LayoutResult,
+    dataset: CodeMapDataset,
+  ): Set<string> | null {
+    const nextFileIds = new Set<string>();
+    const affected = new Set<string>();
+    let changedFiles = 0;
+
+    for (const file of layout.files) {
+      nextFileIds.add(file.id);
+      const previous = this.fileBoxById.get(file.id);
+      const previousKind = this.dataset?.byId.get(file.id);
+      const nextKind = dataset.byId.get(file.id);
+      const kindChanged =
+        previousKind?.type === "file" &&
+        nextKind?.type === "file" &&
+        previousKind.kind !== nextKind.kind;
+      const moved =
+        !previous ||
+        previous.x !== file.x ||
+        previous.y !== file.y ||
+        previous.width !== file.width ||
+        previous.height !== file.height;
+      if (moved || kindChanged) {
+        changedFiles += 1;
+        if (previous) affected.add(chunkKey(previous));
+        affected.add(chunkKey(file));
+      }
+    }
+    for (const [id, previous] of this.fileBoxById) {
+      if (!nextFileIds.has(id)) {
+        changedFiles += 1;
+        affected.add(chunkKey(previous));
+      }
+    }
+
+    if (changedFiles > Math.max(4_000, layout.files.length * 0.5)) {
+      return null;
+    }
+    return affected;
   }
 
   update(
@@ -176,15 +246,25 @@ export class MapRenderer {
   }
 
   private clearScene(): void {
+    this.clearFolders();
+    this.clearFiles();
+    this.dataset = null;
+  }
+
+  private clearFolders(): void {
     for (const container of this.folderDepthLayers.values()) {
       container.removeChildren().forEach((child) => child.destroy({ children: true }));
       container.destroy();
     }
     this.folderDepthLayers.clear();
     this.folderLayer.removeChildren();
+  }
+
+  private clearFiles(): void {
     this.fileLayer.removeChildren().forEach((child) => child.destroy({ children: true }));
     this.chunks = [];
-    this.dataset = null;
+    this.chunkByKey.clear();
+    this.fileBoxById.clear();
   }
 
   private buildFolders(folders: readonly FolderBox[]): void {
@@ -233,58 +313,89 @@ export class MapRenderer {
   }
 
   private buildFiles(files: readonly FileBox[]): void {
-    const chunks = new Map<string, FileBox[]>();
+    const buckets = new Map<string, FileBox[]>();
     for (const file of files) {
-      const column = Math.floor(file.x / CHUNK_SIZE);
-      const row = Math.floor(file.y / CHUNK_SIZE);
-      const key = column + ":" + row;
-      const bucket = chunks.get(key);
+      this.fileBoxById.set(file.id, file);
+      const key = chunkKey(file);
+      const bucket = buckets.get(key);
       if (bucket) bucket.push(file);
-      else chunks.set(key, [file]);
+      else buckets.set(key, [file]);
+    }
+    for (const [key, chunkFiles] of buckets) {
+      const chunk = this.createChunk(key, chunkFiles);
+      this.chunkByKey.set(key, chunk);
+      this.chunks.push(chunk);
+    }
+  }
+
+  private rebuildChunks(keys: ReadonlySet<string>, files: readonly FileBox[]): void {
+    for (const key of keys) {
+      const chunk = this.chunkByKey.get(key);
+      if (chunk) {
+        chunk.container.destroy({ children: true });
+        this.chunkByKey.delete(key);
+      }
     }
 
-    for (const chunkFiles of chunks.values()) {
-      const graphics = new Graphics();
-      const byKind = new Map<FileKind, FileBox[]>();
-      let minX = Number.POSITIVE_INFINITY;
-      let minY = Number.POSITIVE_INFINITY;
-      let maxX = Number.NEGATIVE_INFINITY;
-      let maxY = Number.NEGATIVE_INFINITY;
-
-      for (const file of chunkFiles) {
-        const kind = this.datasetFileKind(file.id);
-        const bucket = byKind.get(kind);
-        if (bucket) bucket.push(file);
-        else byKind.set(kind, [file]);
-        minX = Math.min(minX, file.x);
-        minY = Math.min(minY, file.y);
-        maxX = Math.max(maxX, file.x + file.width);
-        maxY = Math.max(maxY, file.y + file.height);
-      }
-
-      for (const [kind, kindFiles] of byKind) {
-        for (const file of kindFiles) {
-          graphics.rect(file.x, file.y, file.width, file.height);
-        }
-        graphics.fill({ color: FILE_COLORS[kind], alpha: FILE_ALPHA });
-      }
-
-      const container = new Container();
-      container.addChild(graphics);
-      container.visible = false;
-      this.fileLayer.addChild(container);
-
-      this.chunks.push({
-        container,
-        bounds: {
-          x: Number.isFinite(minX) ? minX : 0,
-          y: Number.isFinite(minY) ? minY : 0,
-          width: Math.max(0, maxX - minX),
-          height: Math.max(0, maxY - minY),
-        },
-        fileCount: chunkFiles.length,
-      });
+    const buckets = new Map<string, FileBox[]>();
+    for (const file of files) {
+      const key = chunkKey(file);
+      if (!keys.has(key)) continue;
+      const bucket = buckets.get(key);
+      if (bucket) bucket.push(file);
+      else buckets.set(key, [file]);
     }
+    for (const [key, chunkFiles] of buckets) {
+      const chunk = this.createChunk(key, chunkFiles);
+      this.chunkByKey.set(key, chunk);
+    }
+    this.chunks = [...this.chunkByKey.values()];
+    this.fileBoxById.clear();
+    for (const file of files) this.fileBoxById.set(file.id, file);
+  }
+
+  private createChunk(key: string, chunkFiles: FileBox[]): RenderChunk {
+    const graphics = new Graphics();
+    const byKind = new Map<FileKind, FileBox[]>();
+    let minX = Number.POSITIVE_INFINITY;
+    let minY = Number.POSITIVE_INFINITY;
+    let maxX = Number.NEGATIVE_INFINITY;
+    let maxY = Number.NEGATIVE_INFINITY;
+
+    for (const file of chunkFiles) {
+      const kind = this.datasetFileKind(file.id);
+      const bucket = byKind.get(kind);
+      if (bucket) bucket.push(file);
+      else byKind.set(kind, [file]);
+      minX = Math.min(minX, file.x);
+      minY = Math.min(minY, file.y);
+      maxX = Math.max(maxX, file.x + file.width);
+      maxY = Math.max(maxY, file.y + file.height);
+    }
+
+    for (const [kind, kindFiles] of byKind) {
+      for (const file of kindFiles) {
+        graphics.rect(file.x, file.y, file.width, file.height);
+      }
+      graphics.fill({ color: FILE_COLORS[kind], alpha: FILE_ALPHA });
+    }
+
+    const container = new Container();
+    container.addChild(graphics);
+    container.visible = false;
+    this.fileLayer.addChild(container);
+
+    return {
+      key,
+      container,
+      bounds: {
+        x: Number.isFinite(minX) ? minX : 0,
+        y: Number.isFinite(minY) ? minY : 0,
+        width: Math.max(0, maxX - minX),
+        height: Math.max(0, maxY - minY),
+      },
+      fileCount: chunkFiles.length,
+    };
   }
 
   private datasetFileKind(id: string): FileKind {
@@ -515,4 +626,8 @@ function folderMetaLabel(folder: FolderNode): string {
     " fichiers · " +
     formatBytes(folder.stats.totalBytes)
   );
+}
+
+function chunkKey(file: FileBox): string {
+  return Math.floor(file.x / CHUNK_SIZE) + ":" + Math.floor(file.y / CHUNK_SIZE);
 }

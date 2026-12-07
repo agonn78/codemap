@@ -18,8 +18,13 @@ export interface FileBox extends MapBox {
 
 export type LayoutBox = FolderBox | FileBox;
 
+export type LayoutMode = "full" | "incremental";
+
 export interface LayoutResult {
   readonly strategy: string;
+  readonly mode?: LayoutMode;
+  readonly changedFolderIds?: readonly string[];
+  readonly source?: "worker" | "main";
   readonly boxes: ReadonlyMap<string, LayoutBox>;
   readonly folders: readonly FolderBox[];
   readonly files: readonly FileBox[];
