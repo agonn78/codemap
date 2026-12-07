@@ -3,6 +3,11 @@
 Objectif : montrer l'état Git d'un dépôt **sur la carte**, sans remplacer le
 moteur de carte et sans dégrader les performances des missions 003–009.
 
+> **État v1 (implémentée)** : package `backend/internal/gitinfo`, routes
+> `/api/v1/git/status`, `/file?path=` et `/commits`, panneau latéral, diff
+> index/travail, mode de couleur Git et légende. Restent hors périmètre : blame,
+> historique par ligne et comparaison de deux fichiers.
+
 ## 1. Contraintes
 
 - Lecture seule, local uniquement, aucune télémétrie.

@@ -5,8 +5,8 @@
   bottom: 14px;
   width: 240px;
   padding: 6px;
-  background: rgba(12, 17, 23, 0.9);
-  border: 1px solid #1e2937;
+  background: var(--panel-translucent);
+  border: 1px solid var(--border-input);
   border-radius: 6px;
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.3);
   backdrop-filter: blur(8px);
@@ -22,7 +22,7 @@
   font-weight: 600;
   letter-spacing: 0.13em;
   text-transform: uppercase;
-  color: #657386;
+  color: var(--muted-2);
 }
 
 .headRight {
@@ -34,7 +34,7 @@
 .ratio {
   font-family: var(--mono);
   letter-spacing: 0;
-  color: #8391a5;
+  color: var(--muted);
 }
 
 .hide {
@@ -42,20 +42,20 @@
   place-items: center;
   width: 16px;
   height: 16px;
-  color: #657386;
+  color: var(--muted-2);
   border-radius: 3px;
 }
 
 .hide:hover {
-  color: #d8e1ed;
-  background: #17212d;
+  color: var(--text);
+  background: var(--surface-hover);
 }
 
 .canvas {
   display: block;
   width: 228px;
   height: 126px;
-  border: 1px solid #18222f;
+  border: 1px solid var(--border);
   border-radius: 3px;
   cursor: crosshair;
   touch-action: none;
@@ -67,10 +67,10 @@
   }
 }
 .canvas:focus-visible {
-  outline: 2px solid #5d87c5;
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 :global(html[data-browser="safari"]) .wrap {
-  background: #0c1117;
+  background: var(--surface-floating);
   backdrop-filter: none;
 }

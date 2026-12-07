@@ -96,12 +96,25 @@ Le renderer est le seul module qui connaît PixiJS.
 
 - **Scène monde** : un Container porte les dossiers et les fichiers. La caméra met à jour sa position et son échelle ; rien n'est recréé.
 - **Dossiers** : une Graphics par profondeur, construite une fois par layout. Les rectangles, en-têtes et contours sont statiques.
-- **Fichiers** : les tuiles sont regroupées en chunks spatiaux de 1 500 unités, une Graphics par chunk, colorées par catégorie. Le culling active/désactive les chunks visibles ; la géométrie reste en cache.
+- **Fichiers** : les tuiles sont regroupées en chunks spatiaux de 1 500 unités, une Graphics par chunk, colorées par langage, taille, âge ou statut Git. Le culling active/désactive les chunks visibles ; la géométrie reste en cache.
 - **Grille** : dessinée en espace écran, avec un pas adaptatif (cible ≈ 64 px) et des lignes majeures.
 - **Contours de dossiers** : redessinés en espace écran pour garder une épaisseur lisible à tous les zooms.
 - **Labels** : pools de Text Pixi réutilisés, positionnés en pixels écran. La taille reste constante et les collisions sont filtrées par ordre de priorité (dossiers peu profonds d'abord).
 - **Overlay** : sélection et survol dessinés en espace écran.
 - **Mini-carte** : canvas 2D indépendant de Pixi, dessiné à la demande à partir du layout et du snapshot caméra. Le clic/glisser recentre la caméra.
+- **Modes de couleur** : `MapRenderer.setColorMode` repeint les chunks sans recalculer le treemap ; le mode Git agrège le statut le plus sévère par dossier.
+
+### Thèmes
+
+Le thème est piloté par `ui.theme` (`dark`, `light`, `system`). Les CSS Modules
+utilisent des tokens sémantiques définis dans `app.css` ; `html[data-theme]`
+sélectionne la palette. `prefers-color-scheme` résout le mode système. Le
+renderer PixiJS reçoit la palette correspondante via `setTheme` et repeint fond,
+grille, labels, dossiers et sélection sans recalculer le treemap.
+
+### Git Intelligence
+
+Le package **gitinfo** exécute uniquement des commandes Git de lecture (`status --porcelain=v2`, `diff`, `log`) avec arguments fixes, délais et budgets de sortie. Les routes `/api/v1/git/*` alimentent le panneau latéral, la légende et le mode de couleur Git. Aucun fichier du dépôt analysé n'est modifié.
 
 Le rendu ne se produit que lorsque la caméra, la sélection, le survol ou le redimensionnement changent (dirty flag). Les allocations par image sont limitées aux tableaux de culling réutilisés.
 
@@ -231,7 +244,10 @@ backend/
       search.go           nom/chemin, extension
       tokens.go           sélection native à usage unique
       picker_*.go         dialogues Windows/Linux/macOS
+    gitinfo/              statut Git, diff et commits (lecture seule)
+    intel/                symboles, imports, graphe
     realtime/             hub WebSocket
+    search/               index FTS5 et requêtes
     store/                SQLite préférences + projets
     watcher/              fsnotify récursif avec exclusions
     webui/                embed.FS + fallback SPA
@@ -409,8 +425,16 @@ Deux niveaux : dossiers par défaut et motifs personnalisés.
 - `highlight.ts` tokenise avec le parseur Lezer de CodeMirror et produit du HTML
   échappé avec des classes stables ; `languages.ts` centralise la correspondance
   langage → parseur pour la carte et l'éditeur.
-- `ReadingSurface` crée l'unique instance CodeMirror de la carte : lecture seule,
-  numéros de ligne, défilement vertical/horizontal, révélations de ligne.
+- `ReadingWindowManager` gère jusqu'à 8 `ReadingSurface` (4 visibles), le dock
+  de réduction, la géométrie et la session par projet. Chaque surface est en
+  lecture seule, avec numéros de ligne, défilement et révélation de ligne.
+- `CompareDialog` monte un `MergeView` CodeMirror entre deux fichiers ouverts :
+  diff ligne à ligne, surlignage des ajouts/suppressions et navigation entre
+  changements. Le contenu comparé est plafonné à 512 Kio par fichier.
+- `features.ts` centralise les 14 interrupteurs de la **Configuration**
+  (`ui.features`), avec les profils Tout activer et Mode épuré. Les composants
+  masquent leurs surfaces ; le gestionnaire de lecture repasse à une seule
+  fenêtre quand le mode multi-fenêtres est désactivé.
 - `POST /api/v1/files/content` fournit les premières lignes de plusieurs fichiers
   avec des budgets stricts ; le mode lecture charge la suite par blocs.
 - Les datasets de démonstration utilisent `demoCode.ts`, un générateur

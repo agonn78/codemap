@@ -198,6 +198,75 @@ export function selectCodeTiles(
   return candidates.slice(0, maxSurfaces).map((candidate) => candidate.tile);
 }
 
+export interface ReadingRect {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+/**
+ * Reading card geometry. In normal mode it fills the selected file tile
+ * (2 px inset) and is clipped to the visible workspace; expanded mode fills
+ * the workspace with a small margin.
+ */
+export function readingRectForSize(
+  tile: ScreenBox,
+  viewport: { readonly width: number; readonly height: number },
+  size: { readonly width: number; readonly height: number },
+): ReadingRect {
+  const width = clamp(size.width, 280, Math.max(280, viewport.width));
+  const height = clamp(size.height, 200, Math.max(200, viewport.height));
+  const x = clamp(
+    tile.x + (tile.width - width) / 2,
+    0,
+    Math.max(0, viewport.width - width),
+  );
+  const y = clamp(
+    tile.y + (tile.height - height) / 2,
+    0,
+    Math.max(0, viewport.height - height),
+  );
+  return { x, y, width, height };
+}
+
+export function readingRectForTile(
+  tile: ScreenBox,
+  viewport: { readonly width: number; readonly height: number },
+  expanded: boolean,
+): ReadingRect {
+  const margin = expanded ? 8 : 2;
+  const area = expanded
+    ? { x: 0, y: 0, width: viewport.width, height: viewport.height }
+    : {
+        x: Math.max(0, tile.x),
+        y: Math.max(0, tile.y),
+        width: Math.max(
+          0,
+          Math.min(tile.x + tile.width, viewport.width) - Math.max(0, tile.x),
+        ),
+        height: Math.max(
+          0,
+          Math.min(tile.y + tile.height, viewport.height) - Math.max(0, tile.y),
+        ),
+      };
+  const maxWidth = Math.max(240, area.width - margin * 2);
+  const maxHeight = Math.max(160, area.height - margin * 2);
+  const width = Math.min(Math.max(280, area.width - margin * 2), maxWidth);
+  const height = Math.min(Math.max(200, area.height - margin * 2), maxHeight);
+  const x = clamp(
+    area.x + (area.width - width) / 2,
+    0,
+    Math.max(0, viewport.width - width),
+  );
+  const y = clamp(
+    area.y + (area.height - height) / 2,
+    0,
+    Math.max(0, viewport.height - height),
+  );
+  return { x, y, width, height };
+}
+
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }

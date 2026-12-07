@@ -1,11 +1,15 @@
 import { EditorView } from "@codemirror/view";
 
-/** Shared read-only editor theme: used by the side viewer and the map card. */
+/**
+ * Shared read-only editor theme: used by the side viewer and the map card.
+ * Colours come from CSS custom properties so the editor follows
+ * `data-theme` without recreating the CodeMirror view.
+ */
 export const editorTheme = EditorView.theme(
   {
     "&": {
       height: "100%",
-      color: "#c3d0df",
+      color: "var(--text-soft)",
       backgroundColor: "transparent",
       fontSize: "12.5px",
     },
@@ -17,22 +21,33 @@ export const editorTheme = EditorView.theme(
     ".cm-content": { padding: "10px 0", caretColor: "transparent" },
     ".cm-line": { padding: "0 14px 0 8px" },
     ".cm-gutters": {
-      backgroundColor: "#090d13",
-      color: "#667a92",
+      backgroundColor: "var(--surface-code)",
+      color: "var(--muted)",
       border: "none",
       paddingLeft: "4px",
     },
     ".cm-lineNumbers .cm-gutterElement": { minWidth: "30px" },
-    ".cm-activeLine": { backgroundColor: "rgba(138, 180, 255, 0.04)" },
-    ".cm-activeLineGutter": { backgroundColor: "rgba(138, 180, 255, 0.06)" },
+    ".cm-activeLine": { backgroundColor: "var(--cm-selection)" },
+    ".cm-activeLineGutter": { backgroundColor: "var(--cm-selection)" },
     ".cm-selectionBackground, &.cm-focused .cm-selectionBackground": {
-      backgroundColor: "rgba(138, 180, 255, 0.22)",
+      backgroundColor: "var(--cm-selection)",
     },
-    ".cm-panels": { backgroundColor: "#0c121a", color: "#b8c6d8" },
-    ".cm-panels input": { color: "#d8e1ed", backgroundColor: "#0a0f15" },
-    ".cm-searchMatch": { backgroundColor: "rgba(201, 162, 74, 0.35)" },
+    ".cm-panels": { backgroundColor: "var(--surface-2)", color: "var(--text-secondary)" },
+    ".cm-panels input": { color: "var(--text)", backgroundColor: "var(--surface-input)" },
+    ".cm-panels .cm-textfield": {
+      color: "var(--text)",
+      backgroundColor: "var(--surface-input)",
+      border: "1px solid var(--border-strong)",
+    },
+    ".cm-panels .cm-button": {
+      color: "var(--text)",
+      backgroundColor: "var(--surface-3)",
+      backgroundImage: "none",
+      border: "1px solid var(--border-strong)",
+    },
+    ".cm-searchMatch": { backgroundColor: "var(--cm-match)" },
     ".cm-searchMatch.cm-searchMatch-selected": {
-      backgroundColor: "rgba(138, 180, 255, 0.4)",
+      backgroundColor: "var(--cm-selection-strong)",
     },
     "&.cm-focused": { outline: "none" },
   },

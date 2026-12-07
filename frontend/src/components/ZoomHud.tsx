@@ -44,7 +44,7 @@ export function ZoomHud(props: ZoomHudProps): ReactNode {
         <button
           type="button"
           onClick={props.onOpenSettings}
-          title="Réglages d'interaction"
+          title="Configuration et fonctionnalités"
           aria-label="Ouvrir les réglages d'interaction"
         >
           <SlidersIcon size={14} />

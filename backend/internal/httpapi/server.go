@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/codemap-dev/codemap/backend/internal/gitinfo"
 	"github.com/codemap-dev/codemap/backend/internal/localnet"
 	"github.com/codemap-dev/codemap/backend/internal/project"
 	"github.com/codemap-dev/codemap/backend/internal/realtime"
@@ -94,6 +95,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/index/status", s.handleIndexStatus)
 	mux.HandleFunc("POST /api/v1/index/rebuild", s.handleIndexRebuild)
 	mux.HandleFunc("POST /api/v1/refresh", s.handleRefresh)
+	mux.HandleFunc("GET /api/v1/git/status", s.handleGitStatus)
+	mux.HandleFunc("GET /api/v1/git/file", s.handleGitFile)
+	mux.HandleFunc("GET /api/v1/git/commits", s.handleGitCommits)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "route API inconnue")
 	})
@@ -129,6 +133,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"capabilities": []string{
 			"preferences", "projects", "tree", "file-content", "file-search",
 			"content-search", "symbols", "dependencies", "index-status",
+			"git-status", "git-diff", "git-commits",
 			"websocket", "filesystem-events", "embedded-ui",
 		},
 	})
@@ -427,6 +432,96 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"project": summary})
+}
+
+// gitService resolves the active project root outside the manager lock. Git is
+// only invoked by the read-only methods of gitinfo; no repository state is
+// modified.
+func (s *Server) gitService(w http.ResponseWriter) (*gitinfo.Service, bool) {
+	active := s.projects.ActiveSummary()
+	if active == nil {
+		writeError(w, http.StatusConflict, "aucun projet ouvert")
+		return nil, false
+	}
+	root, err := s.projects.RootForProject(active.ID)
+	if err != nil {
+		writeProjectError(w, err)
+		return nil, false
+	}
+	return gitinfo.New(root), true
+}
+
+func (s *Server) handleGitStatus(w http.ResponseWriter, r *http.Request) {
+	service, ok := s.gitService(w)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	snapshot, err := service.Status(ctx)
+	if err != nil {
+		s.writeGitError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, snapshot)
+}
+
+func (s *Server) handleGitFile(w http.ResponseWriter, r *http.Request) {
+	path := r.URL.Query().Get("path")
+	if path == "" {
+		writeError(w, http.StatusBadRequest, "paramètre path obligatoire")
+		return
+	}
+	if err := gitinfo.ValidatePath(path); err != nil {
+		writeError(w, http.StatusBadRequest, "chemin invalide")
+		return
+	}
+	service, ok := s.gitService(w)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+	defer cancel()
+	diff, err := service.Diff(ctx, path)
+	if err != nil {
+		s.writeGitError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, diff)
+}
+
+func (s *Server) handleGitCommits(w http.ResponseWriter, r *http.Request) {
+	limit, err := intQuery(r, "limit", 20)
+	if err != nil || limit <= 0 || limit > 50 {
+		writeError(w, http.StatusBadRequest, "limit invalide")
+		return
+	}
+	service, ok := s.gitService(w)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	commits, err := service.Commits(ctx, limit)
+	if err != nil {
+		s.writeGitError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, commits)
+}
+
+func (s *Server) writeGitError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, gitinfo.ErrGitUnavailable):
+		writeError(w, http.StatusNotImplemented, "git indisponible sur cette machine")
+	case errors.Is(err, gitinfo.ErrInvalidPath):
+		writeError(w, http.StatusBadRequest, "chemin invalide")
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+		writeError(w, http.StatusGatewayTimeout, "opération git expirée")
+	default:
+		s.logger.Error("git request failed", "error", err)
+		writeError(w, http.StatusInternalServerError, "erreur interne")
+	}
 }
 
 func (s *Server) cors(next http.Handler) http.Handler {

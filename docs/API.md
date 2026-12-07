@@ -385,6 +385,114 @@ Liste les imports sortants, résolus ou non :
 Le graphe est plafonné (2 000 nœuds, 4 000 arêtes) et renvoie `truncated`.
 Chaque nœud porte `kind` : `file`, `package` ou `external`.
 
+## Git (lecture seule)
+
+Ces routes décrivent le dépôt Git qui contient le projet actif. Elles
+n'exécutent que des commandes de lecture (`rev-parse`, `status`, `diff`,
+`log`) sur le binaire `git` local, avec des arguments fixes (jamais de
+shell), `--no-pager`, `GIT_OPTIONAL_LOCKS=0`, `GIT_TERMINAL_PROMPT=0`,
+`LC_ALL=C` et un délai serveur. Aucun fichier du dépôt n'est modifié et aucun
+hook, filtre textconv ou diff externe n'est exécuté. Si `git` est absent, les
+routes répondent **501** ; si le dossier n'est pas un dépôt, elles répondent
+**200** avec `available: false`.
+
+Le projet peut être un sous-répertoire d'un dépôt : les chemins renvoyés sont
+alors relatifs à la racine CodeMap et les fichiers hors projet sont filtrés.
+`subdirectory` indique le préfixe du projet dans le worktree.
+
+### GET /api/v1/git/status
+
+Renvoie la branche, le HEAD court, l'upstream, les compteurs ahead/behind et la
+liste des fichiers modifiés. Source de vérité :
+`git status --porcelain=v2 -z --branch`.
+
+- `status` : `modified`, `added`, `deleted`, `renamed`, `copied`,
+  `typechanged`, `untracked` ou `conflicted` ;
+- `staged` / `unstaged` distinguent l'index du worktree ; un conflit est
+  marqué dans les deux ;
+- `indexStatus` / `worktreeStatus` exposent les codes porcelain bruts
+  (`M`, `A`, `D`, `R`, `C`, `T`, `U`, `?`) ;
+- `oldPath` est fourni pour les renommages et copies ;
+- la liste est plafonnée à **20 000** fichiers (`truncated: true` au-delà).
+
+~~~json
+{
+  "repository": {
+    "available": true,
+    "branch": "main",
+    "head": "5863118a1b2c",
+    "upstream": "origin/main",
+    "detached": false,
+    "shallow": false,
+    "ahead": 1,
+    "behind": 0,
+    "dirty": true,
+    "subdirectory": "",
+    "updatedAt": "2026-12-07T10:00:00Z"
+  },
+  "files": [
+    {"path": "src/main.ts", "status": "modified", "staged": false, "unstaged": true,
+     "indexStatus": ".", "worktreeStatus": "M"},
+    {"path": "src/new.ts", "oldPath": "src/old.ts", "status": "renamed",
+     "staged": true, "unstaged": false, "indexStatus": "R", "worktreeStatus": "."},
+    {"path": "notes.txt", "status": "untracked", "staged": false, "unstaged": true,
+     "indexStatus": "", "worktreeStatus": "?"}
+  ],
+  "total": 3,
+  "truncated": false
+}
+~~~
+
+Dépôt absent :
+
+~~~json
+{
+  "repository": {"available": false, "detached": false, "shallow": false, "ahead": 0, "behind": 0, "dirty": false, "updatedAt": "2026-12-07T10:00:00Z"},
+  "files": [],
+  "total": 0,
+  "truncated": false
+}
+~~~
+
+### GET /api/v1/git/file?path=src/main.ts
+
+Diff borné d'un fichier, séparé en worktree (`unstaged`) et index
+(`staged`). `path` est obligatoire et doit être un chemin relatif normalisé :
+les chemins absolus, `..`, les séparateurs inverses, les lecteurs Windows et
+tout `:` (flux/pathspec magic) sont refusés en **400**.
+
+Chaque diff utilise `git diff --no-ext-diff --no-textconv --no-color
+--unified=3` (plus `--cached` pour l'index) et est plafonné à **512 Kio** ;
+`truncated` indique une coupure. Un fichier non suivi renvoie des diffs
+vides. Si `git` est absent : **501**.
+
+~~~json
+{
+  "available": true,
+  "path": "src/main.ts",
+  "staged": {"text": "", "bytes": 0, "truncated": false},
+  "unstaged": {"text": "diff --git a/src/main.ts b/src/main.ts\n@@ -1,3 +1,4 @@\n-old\n+new\n", "bytes": 83, "truncated": false}
+}
+~~~
+
+### GET /api/v1/git/commits?limit=20
+
+Derniers commits (du plus récent au plus ancien), avec hash complet, hash
+court, sujet, auteur et date ISO 8601. `limit` va de 1 à 50 (20 par défaut).
+Un dépôt sans commit renvoie une liste vide, sans erreur.
+
+~~~json
+{
+  "available": true,
+  "limit": 20,
+  "commits": [
+    {"hash": "5863118a1b2c3d4e5f60718293a4b5c6d7e8f901", "shortHash": "5863118",
+     "subject": "fix(release): checkout the tag before creating the release",
+     "author": "A. Gonn", "date": "2026-12-06T18:24:11+01:00"}
+  ]
+}
+~~~
+
 ## Préférences
 
 ### GET /api/preferences
@@ -424,6 +532,7 @@ Le frontend recharge l'arbre sur **refreshed**, fusionne les métadonnées sur *
 | 404 | projet, nœud ou fichier introuvable/supprimé |
 | 409 | aucun projet actif, opération impossible |
 | 413 | corps trop volumineux |
+| 501 | binaire `git` indisponible sur la machine |
 | 503 | base SQLite indisponible |
 | 504 | opération expirée |
 

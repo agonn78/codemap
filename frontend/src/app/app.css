@@ -1,17 +1,236 @@
 :root {
   color-scheme: dark;
+
+  /* Surfaces */
   --bg: #0b0e13;
-  --panel: #0d1219;
-  --text: #d8e1ed;
-  --muted: #7e8ca0;
+  --canvas: #0b0e13;
+  --surface: #0d1219;
+  --surface-2: #101721;
+  --surface-3: #121a24;
+  --surface-hover: #17212d;
+  --surface-active: #141e2a;
+  --surface-inset: #0a0f15;
+  --surface-input: #0a0e14;
+  --surface-code: #080c12;
+  --surface-floating: #0c1117;
+
+  /* Translucent layers */
+  --backdrop: rgba(3, 6, 10, 0.66);
+  --backdrop-strong: rgba(3, 6, 10, 0.78);
+  --panel-translucent: rgba(12, 17, 23, 0.9);
+  --panel-translucent-strong: rgba(11, 16, 23, 0.98);
+  --map-badge-bg: rgba(11, 15, 21, 0.78);
+  --scan-bg: rgba(11, 16, 23, 0.94);
+  --loading-bg: rgba(13, 18, 25, 0.92);
+  --backdrop-panel: rgba(10, 15, 22, 0.94);
+  --bar-translucent: rgba(11, 15, 21, 0.86);
+  --reading-backdrop: rgba(4, 8, 14, 0.46);
+  --danger-bg-translucent: rgba(28, 15, 17, 0.96);
+  --mark-bg: rgba(201, 162, 74, 0.22);
+
+  /* Diff / comparaison */
+  --diff-added-bg: rgba(70, 170, 120, 0.14);
+  --diff-added-gutter: #4cae7c;
+  --diff-removed-bg: rgba(205, 90, 90, 0.14);
+  --diff-removed-gutter: #c96b6b;
+  --diff-collapsed-bg: linear-gradient(
+    to bottom,
+    transparent 0,
+    var(--surface-2) 30%,
+    var(--surface-2) 70%,
+    transparent 100%
+  );
+
+  /* Borders */
   --border: #1b2430;
+  --border-soft: #151e28;
+  --border-input: #1c2937;
+  --border-strong: #263548;
+  --border-hover: #223041;
+  --border-accent: #2a4563;
+  --border-accent-hover: #36587e;
+
+  /* Text */
+  --text: #d8e1ed;
+  --text-strong: #eaf2fb;
+  --text-soft: #c6d2e1;
+  --text-secondary: #b7c5d8;
+  --text-tertiary: #9aa8ba;
+  --muted: #93a1b3;
+  --muted-2: #8492a6;
+  --faint: #7d8b9e;
+  --dim: #3f4c5d;
+
+  /* Accent */
   --accent: #8ab4ff;
+  --accent-strong: #5b9cff;
+  --accent-hover: #a2c3ff;
+  --accent-soft: #121e2c;
+  --accent-soft-hover: #17283a;
+  --accent-selected: #20344d;
+  --accent-contrast: #0b1119;
+  --focus: #5d87c5;
+  --gold: #c9a24a;
+
+  /* Status */
+  --success: #5fb7a8;
+  --success-muted: #5f7c78;
+  --positive: #5fb87a;
+  --git-clean: #5f9b8f;
+  --git-modified: #dda33f;
+  --danger-text: #e2a3a3;
+  --danger-strong: #f0c0c0;
+  --danger-muted: #b98d90;
+  --danger-bg: #1c1012;
+  --danger-border: #4a2a2a;
+  --warning-text: #d4b77e;
+  --warning-muted: #a79a7d;
+  --warning-strong: #e6d09a;
+  --warning-bg: #161208;
+  --warning-border: #3b3020;
+
+  /* Dependency graph */
+  --graph-edge: #2b435e;
+  --graph-edge-stale: #3a3325;
+  --graph-node: #4d7ba8;
+  --graph-external: #4a4a4a;
+
+  /* Syntax highlighting (shared by inline previews and CodeMirror) */
+  --tok-keyword: #c792ea;
+  --tok-string: #a3d18a;
+  --tok-comment: #8296ad;
+  --tok-number: #d8a36a;
+  --tok-atom: #e0b060;
+  --tok-function: #6cb6ff;
+  --tok-type: #e5c07b;
+  --tok-property: #9cc4e4;
+  --tok-variable: #c3d0df;
+  --tok-operator: #8aa0b8;
+  --tok-punctuation: #7f8ea3;
+  --tok-meta: #8a9bb0;
+  --tok-link: #6cb6ff;
+  --tok-invalid: #e06c75;
+
+  --cm-selection: rgba(138, 180, 255, 0.22);
+  --cm-selection-strong: rgba(138, 180, 255, 0.4);
+  --cm-match: rgba(201, 162, 74, 0.35);
+  --scrollbar: #293747;
   --mono: "Cascadia Mono", "SFMono-Regular", Consolas, "Liberation Mono", monospace;
 
   font-family: "Segoe UI", "Inter", system-ui, -apple-system, sans-serif;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  --bg: #f3f5f9;
+  --canvas: #f4f6fa;
+  --surface: #ffffff;
+  --surface-2: #f2f5f9;
+  --surface-3: #eef2f8;
+  --surface-hover: #e8eef7;
+  --surface-active: #e3ecf9;
+  --surface-inset: #f5f7fa;
+  --surface-input: #ffffff;
+  --surface-code: #f6f8fb;
+  --surface-floating: #ffffff;
+
+  --backdrop: rgba(15, 23, 42, 0.32);
+  --backdrop-strong: rgba(15, 23, 42, 0.4);
+  --panel-translucent: rgba(255, 255, 255, 0.92);
+  --panel-translucent-strong: rgba(255, 255, 255, 0.98);
+  --map-badge-bg: rgba(255, 255, 255, 0.82);
+  --scan-bg: rgba(255, 255, 255, 0.96);
+  --loading-bg: rgba(255, 255, 255, 0.94);
+  --backdrop-panel: rgba(255, 255, 255, 0.94);
+  --bar-translucent: rgba(255, 255, 255, 0.92);
+  --reading-backdrop: rgba(15, 23, 42, 0.28);
+  --danger-bg-translucent: rgba(253, 241, 241, 0.97);
+  --mark-bg: rgba(201, 162, 74, 0.2);
+
+  --diff-added-bg: rgba(34, 160, 96, 0.16);
+  --diff-added-gutter: #2f9d68;
+  --diff-removed-bg: rgba(205, 70, 70, 0.14);
+  --diff-removed-gutter: #c55454;
+  --diff-collapsed-bg: linear-gradient(
+    to bottom,
+    transparent 0,
+    var(--surface-2) 30%,
+    var(--surface-2) 70%,
+    transparent 100%
+  );
+
+  --border: #d7dee9;
+  --border-soft: #e6ebf2;
+  --border-input: #d3dbe6;
+  --border-strong: #c6d1e0;
+  --border-hover: #c2cedd;
+  --border-accent: #9bb9e0;
+  --border-accent-hover: #6f9bd1;
+
+  --text: #1c2635;
+  --text-strong: #0f1723;
+  --text-soft: #2b3849;
+  --text-secondary: #3b4a5e;
+  --text-tertiary: #4d5d72;
+  --muted: #5f6f85;
+  --muted-2: #66758a;
+  --faint: #7d8a9c;
+  --dim: #9aa6b6;
+
+  --accent: #2b68c6;
+  --accent-strong: #2b68c6;
+  --accent-hover: #1e5dbd;
+  --accent-soft: #e8f0fc;
+  --accent-soft-hover: #d3e3fa;
+  --accent-selected: #cfe0f7;
+  --accent-contrast: #ffffff;
+  --focus: #3b74c4;
+  --gold: #a9781c;
+
+  --success: #177f70;
+  --success-muted: #2f7a63;
+  --positive: #2c7a4b;
+  --git-clean: #2f7a63;
+  --git-modified: #9a6a12;
+  --danger-text: #b4232c;
+  --danger-strong: #8f1620;
+  --danger-muted: #a33a44;
+  --danger-bg: #fdf1f1;
+  --danger-border: #e8b4b4;
+  --warning-text: #8a5a10;
+  --warning-muted: #7c6428;
+  --warning-strong: #6b4b05;
+  --warning-bg: #fdf7e7;
+  --warning-border: #e6d3a0;
+
+  --graph-edge: #a8bcd6;
+  --graph-edge-stale: #c9b98c;
+  --graph-node: #3b74c4;
+  --graph-external: #8a94a3;
+
+  --tok-keyword: #7c3aed;
+  --tok-string: #2f7d32;
+  --tok-comment: #5f6b7a;
+  --tok-number: #a15212;
+  --tok-atom: #9a5b00;
+  --tok-function: #1d5fbf;
+  --tok-type: #7a5c00;
+  --tok-property: #255f8f;
+  --tok-variable: #1f2937;
+  --tok-operator: #475569;
+  --tok-punctuation: #64748b;
+  --tok-meta: #556070;
+  --tok-link: #1d5fbf;
+  --tok-invalid: #c0262d;
+
+  --cm-selection: rgba(47, 111, 208, 0.18);
+  --cm-selection-strong: rgba(47, 111, 208, 0.32);
+  --cm-match: rgba(180, 130, 20, 0.22);
+  --scrollbar: #b9c6d6;
 }
 
 * {
@@ -52,18 +271,18 @@ button:disabled {
 button:focus-visible,
 input:focus-visible,
 [tabindex]:focus-visible {
-  outline: 1px solid #5d87c5;
+  outline: 1px solid var(--focus);
   outline-offset: 1px;
 }
 
 ::selection {
-  color: #0c1118;
-  background: #8ab4ff;
+  color: var(--accent-contrast);
+  background: var(--accent);
 }
 
 * {
   scrollbar-width: thin;
-  scrollbar-color: #293747 transparent;
+  scrollbar-color: var(--scrollbar) transparent;
 }
 
 *::-webkit-scrollbar {
@@ -76,9 +295,29 @@ input:focus-visible,
 }
 
 *::-webkit-scrollbar-thumb {
-  background: #293747;
+  background: var(--scrollbar);
   border-radius: 4px;
 }
+
+:root[data-theme="light"] input::-webkit-search-cancel-button {
+  filter: none;
+}
+
+/* codeTheme.css ships the dark preview palette; raise specificity for light. */
+:root[data-theme="light"] .tok-keyword { color: var(--tok-keyword); }
+:root[data-theme="light"] .tok-string { color: var(--tok-string); }
+:root[data-theme="light"] .tok-comment { color: var(--tok-comment); }
+:root[data-theme="light"] .tok-number { color: var(--tok-number); }
+:root[data-theme="light"] .tok-atom { color: var(--tok-atom); }
+:root[data-theme="light"] .tok-function { color: var(--tok-function); }
+:root[data-theme="light"] .tok-type { color: var(--tok-type); }
+:root[data-theme="light"] .tok-property { color: var(--tok-property); }
+:root[data-theme="light"] .tok-variable { color: var(--tok-variable); }
+:root[data-theme="light"] .tok-operator { color: var(--tok-operator); }
+:root[data-theme="light"] .tok-punctuation { color: var(--tok-punctuation); }
+:root[data-theme="light"] .tok-meta { color: var(--tok-meta); }
+:root[data-theme="light"] .tok-link { color: var(--tok-link); }
+:root[data-theme="light"] .tok-invalid { color: var(--tok-invalid); }
 
 @media (prefers-reduced-motion: reduce) {
   *,

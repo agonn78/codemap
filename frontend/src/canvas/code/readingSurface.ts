@@ -8,6 +8,13 @@ import {
 } from "@codemirror/search";
 import { syntaxHighlighting } from "@codemirror/language";
 import { MOD_LABEL } from "../../utils/platform";
+import {
+  clampReadingRect,
+  resizeReadingRect,
+  snapReadingRect,
+  type ResizeHandle,
+  type ResizeRect,
+} from "./readingResize";
 import type { FileNode } from "../../types";
 import { languageExtension } from "./languages";
 import { editorTheme } from "./editorTheme";
@@ -31,6 +38,7 @@ export class ReadingSurface {
   private readonly statusEl: HTMLSpanElement;
   private readonly moreButton: HTMLButtonElement;
   private readonly expandButton: HTMLButtonElement;
+  private readonly compareButton: HTMLButtonElement;
   private expanded = false;
   private view: EditorView | null = null;
   private fileId = "";
@@ -38,13 +46,18 @@ export class ReadingSurface {
 
   constructor(
     private readonly onClose: () => void,
+    private readonly onMinimize?: () => void,
     private readonly onLayoutChange?: () => void,
+    private readonly onGeometryChange?: (rect: ResizeRect) => void,
+    private readonly onGeometryReset?: () => void,
+    private readonly onCompare?: () => void,
   ) {
     this.element = document.createElement("div");
     this.element.className = css("reading");
     this.element.tabIndex = -1;
     this.element.setAttribute("role", "dialog");
     this.element.setAttribute("aria-modal", "false");
+    this.element.dataset.expanded = "false";
     this.element.addEventListener("wheel", (event) => event.stopPropagation(), {
       passive: true,
     });
@@ -53,6 +66,17 @@ export class ReadingSurface {
 
     const header = document.createElement("div");
     header.className = css("readingHeader");
+    header.tabIndex = 0;
+    header.title = "Glisser pour déplacer — flèches pour déplacer, Maj+flèches pour redimensionner";
+    header.addEventListener("pointerdown", (event) => this.startDrag(event));
+    header.addEventListener("keydown", (event) => this.handleHeaderKey(event));
+    header.addEventListener("dblclick", (event) => {
+      const target = event.target;
+      if (target instanceof HTMLElement && target.closest("button") !== null) return;
+      event.preventDefault();
+      event.stopPropagation();
+      this.onGeometryReset?.();
+    });
     const dot = document.createElement("span");
     dot.className = css("dot");
     this.nameEl = document.createElement("span");
@@ -73,6 +97,18 @@ export class ReadingSurface {
       openSearchPanel(this.view);
     });
 
+    this.compareButton = document.createElement("button");
+    this.compareButton.type = "button";
+    this.compareButton.className = css("expand");
+    this.compareButton.textContent = "⇄";
+    this.compareButton.hidden = true;
+    this.compareButton.title = "Comparer avec un autre fichier";
+    this.compareButton.setAttribute("aria-label", "Comparer avec un autre fichier");
+    this.compareButton.addEventListener("click", (event) => {
+      event.stopPropagation();
+      this.onCompare?.();
+    });
+
     this.expandButton = document.createElement("button");
     this.expandButton.type = "button";
     this.expandButton.className = css("expand");
@@ -82,9 +118,34 @@ export class ReadingSurface {
     this.expandButton.addEventListener("click", (event) => {
       event.stopPropagation();
       this.expanded = !this.expanded;
+      this.element.dataset.expanded = this.expanded ? "true" : "false";
       this.expandButton.textContent = this.expanded ? "⤡" : "⤢";
       this.expandButton.title = this.expanded ? "Réduire la lecture" : "Agrandir la lecture";
+      this.expandButton.setAttribute(
+        "aria-label",
+        this.expanded ? "Réduire la lecture" : "Agrandir la lecture",
+      );
       this.onLayoutChange?.();
+    });
+    const minimizeButton = document.createElement("button");
+    minimizeButton.type = "button";
+    minimizeButton.className = css("expand");
+    minimizeButton.textContent = "-";
+    minimizeButton.title = "Réduire la lecture";
+    minimizeButton.setAttribute("aria-label", "Réduire la lecture");
+    minimizeButton.addEventListener("click", (event) => {
+      event.stopPropagation();
+      this.onMinimize?.();
+    });
+    const fitButton = document.createElement("button");
+    fitButton.type = "button";
+    fitButton.className = css("expand");
+    fitButton.textContent = "▣";
+    fitButton.title = "Ajuster à la tuile";
+    fitButton.setAttribute("aria-label", "Ajuster la lecture à la tuile");
+    fitButton.addEventListener("click", (event) => {
+      event.stopPropagation();
+      this.onGeometryReset?.();
     });
     const close = document.createElement("button");
     close.type = "button";
@@ -102,6 +163,9 @@ export class ReadingSurface {
       this.pathEl,
       this.badgeEl,
       searchButton,
+      this.compareButton,
+      minimizeButton,
+      fitButton,
       this.expandButton,
       close,
     );
@@ -121,6 +185,14 @@ export class ReadingSurface {
     footer.append(this.statusEl, this.moreButton);
 
     this.element.append(header, this.bodyEl, footer);
+    for (const handle of ["nw", "ne", "sw", "se"] as const) {
+      const grip = document.createElement("div");
+      grip.className = css("readingResize");
+      grip.dataset.handle = handle;
+      grip.title = "Redimensionner la lecture";
+      grip.addEventListener("pointerdown", (event) => this.startResize(event, handle));
+      this.element.append(grip);
+    }
     this.element.addEventListener("keydown", (event) => {
       // Keep map shortcuts (zoom, arrows, Escape) out of the reading card.
       event.stopPropagation();
@@ -132,12 +204,183 @@ export class ReadingSurface {
     });
   }
 
+  private handleHeaderKey(event: KeyboardEvent): void {
+    if (this.expanded || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
+    const target = event.target;
+    if (target instanceof HTMLElement && target.closest("button") !== null) return;
+    const parent = this.element.parentElement;
+    if (!parent) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const parentRect = parent.getBoundingClientRect();
+    const bounds = { width: parentRect.width, height: parentRect.height };
+    const startRect = this.element.getBoundingClientRect();
+    const start: ResizeRect = {
+      x: startRect.left - parentRect.left,
+      y: startRect.top - parentRect.top,
+      width: startRect.width,
+      height: startRect.height,
+    };
+    const step = 10;
+    const dx = event.key === "ArrowLeft" ? -step : event.key === "ArrowRight" ? step : 0;
+    const dy = event.key === "ArrowUp" ? -step : event.key === "ArrowDown" ? step : 0;
+    const rect = event.shiftKey
+      ? resizeReadingRect(start, dx, dy, "se", bounds)
+      : snapReadingRect(
+          clampReadingRect(
+            { x: start.x + dx, y: start.y + dy, width: start.width, height: start.height },
+            bounds,
+          ),
+          bounds,
+        );
+    this.element.style.transform =
+      `translate3d(${Math.round(rect.x)}px, ${Math.round(rect.y)}px, 0)`;
+    this.element.style.width = rect.width + "px";
+    this.element.style.height = rect.height + "px";
+    this.onGeometryChange?.(rect);
+  }
+
+  private startDrag(event: PointerEvent): void {
+    if (this.expanded || event.button !== 0) return;
+    const target = event.target;
+    if (
+      target instanceof HTMLElement &&
+      target.closest("button, a, input, textarea, select") !== null
+    ) {
+      return;
+    }
+    const parent = this.element.parentElement;
+    if (!parent) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const parentRect = parent.getBoundingClientRect();
+    const startRect = this.element.getBoundingClientRect();
+    const start: ResizeRect = {
+      x: startRect.left - parentRect.left,
+      y: startRect.top - parentRect.top,
+      width: startRect.width,
+      height: startRect.height,
+    };
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const header = event.currentTarget as HTMLElement;
+    try {
+      header.setPointerCapture(event.pointerId);
+    } catch {
+      // Synthetic pointers cannot be captured; window listeners still work.
+    }
+    this.element.style.userSelect = "none";
+    const move = (moveEvent: PointerEvent): void => {
+      moveEvent.preventDefault();
+      const rect = snapReadingRect(
+        clampReadingRect(
+          {
+            x: start.x + moveEvent.clientX - startX,
+            y: start.y + moveEvent.clientY - startY,
+            width: start.width,
+            height: start.height,
+          },
+          { width: parentRect.width, height: parentRect.height },
+        ),
+        { width: parentRect.width, height: parentRect.height },
+      );
+      this.element.style.transform =
+        `translate3d(${Math.round(rect.x)}px, ${Math.round(rect.y)}px, 0)`;
+      this.onGeometryChange?.(rect);
+    };
+    const up = (): void => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+      this.element.style.userSelect = "";
+      try {
+        header.releasePointerCapture(event.pointerId);
+      } catch {
+        // Capture may not exist for synthetic pointers.
+      }
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+  }
+
+  private startResize(event: PointerEvent, handle: ResizeHandle): void {
+    const parent = this.element.parentElement;
+    if (!parent) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const parentRect = parent.getBoundingClientRect();
+    const startRect = this.element.getBoundingClientRect();
+    const start: ResizeRect = {
+      x: startRect.left - parentRect.left,
+      y: startRect.top - parentRect.top,
+      width: startRect.width,
+      height: startRect.height,
+    };
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const grip = event.currentTarget as HTMLElement;
+    try {
+      grip.setPointerCapture(event.pointerId);
+    } catch {
+      // Synthetic pointers cannot be captured; window listeners still work.
+    }
+    this.element.style.userSelect = "none";
+    const move = (moveEvent: PointerEvent): void => {
+      moveEvent.preventDefault();
+      const rect = resizeReadingRect(
+        start,
+        moveEvent.clientX - startX,
+        moveEvent.clientY - startY,
+        handle,
+        { width: parentRect.width, height: parentRect.height },
+      );
+      this.element.style.transform =
+        `translate3d(${Math.round(rect.x)}px, ${Math.round(rect.y)}px, 0)`;
+      this.element.style.width = rect.width + "px";
+      this.element.style.height = rect.height + "px";
+      this.onGeometryChange?.(rect);
+    };
+    const up = (): void => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+      this.element.style.userSelect = "";
+      try {
+        grip.releasePointerCapture(event.pointerId);
+      } catch {
+        // Capture may not exist for synthetic pointers.
+      }
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+  }
+
+  setActive(active: boolean): void {
+    this.element.dataset.active = active ? "true" : "false";
+  }
+
+  setCompareAvailable(available: boolean): void {
+    this.compareButton.hidden = !available;
+  }
+
   get currentFileId(): string {
     return this.fileId;
   }
 
   get isExpanded(): boolean {
     return this.expanded;
+  }
+
+  resetExpanded(): void {
+    if (!this.expanded) return;
+    this.expanded = false;
+    this.element.dataset.expanded = "false";
+    this.expandButton.textContent = "⤢";
+    this.expandButton.title = "Agrandir la lecture";
+    this.expandButton.setAttribute("aria-label", "Agrandir la lecture");
   }
 
   setLoadMoreHandler(handler: () => void): void {
@@ -204,6 +447,11 @@ export class ReadingSurface {
         }),
         parent: host,
       });
+      // Read-only content still needs a keyboard-focusable scroll region so
+      // PageUp/PageDown and arrow keys can move through long files.
+      this.view.scrollDOM.tabIndex = 0;
+      this.view.scrollDOM.setAttribute("role", "region");
+      this.view.scrollDOM.setAttribute("aria-label", "Contenu de " + file.path);
     } catch {
       this.setMessage("Ce fichier ne peut pas être affiché dans la carte.");
       return;

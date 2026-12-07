@@ -1,8 +1,7 @@
 # Publication d'une version
 
-Ce document décrit la chaîne de publication de CodeMap. Elle est **prête mais
-aucun tag ni aucune Release n'a été créé** : la première version distribuable
-sera décidée explicitement par un mainteneur.
+Ce document décrit la chaîne de publication de CodeMap. Elle est utilisée pour
+les releases `v0.1.0`, `v0.1.1` et `v0.1.2`.
 
 ## Principe
 
@@ -66,6 +65,7 @@ contient aussi un fichier `VERSION` avec ces informations.
    - `0.1.0` : première version distribuable ;
    - `0.2.0` : nouvelle fonctionnalité significative ;
    - `0.1.1` : correctif ;
+   - `0.1.2` : nouvelle fonctionnalité rétrocompatible ;
    - `1.0.0` : première version stable.
 5. Créer le tag annoté et le pousser :
 

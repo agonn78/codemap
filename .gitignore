@@ -1,5 +1,7 @@
 node_modules/
 frontend/dist/
+frontend/test-results/
+frontend/playwright-report/
 release-assets/
 backend/internal/webui/dist/*
 !backend/internal/webui/dist/.keep

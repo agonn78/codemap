@@ -1,4 +1,4 @@
-import { lazy, Suspense, useMemo, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 import type {
   CodeMapDataset,
   CodeMapNode,
@@ -13,6 +13,9 @@ import { ALT_LABEL, MOD_LABEL, REVEAL_LABEL, SHIFT_LABEL } from "../utils/platfo
 import { revealFile } from "../services/api";
 import { CloseIcon, FileIcon, FolderIcon, TargetIcon } from "./icons";
 import { CodeIntelPanel } from "./CodeIntelPanel";
+import { GitPanel } from "../features/git/GitPanel";
+import type { GitState } from "../features/git/useGit";
+import { getNote, saveNote } from "../features/navigation/notes";
 const MetadataView = lazy(() =>
   import("./MetadataView").then((module) => ({ default: module.MetadataView })),
 );
@@ -34,6 +37,17 @@ export interface SidePanelProps {
   readonly onClose: () => void;
   readonly onFocusSelected: () => void;
   readonly onClearSelection: () => void;
+  readonly favoriteIds: readonly string[];
+  readonly onToggleFavorite: (id: string) => void;
+  readonly git: GitState;
+  readonly onOpenGitPath: (path: string) => void;
+  readonly showGit: boolean;
+  readonly showCodeIntel: boolean;
+  readonly showNotes: boolean;
+  readonly showFavorites: boolean;
+  readonly showDiagnostics: boolean;
+  readonly showMetadata: boolean;
+  readonly showLegend: boolean;
 }
 
 const KIND_ORDER: readonly FileKind[] = [
@@ -99,6 +113,13 @@ export function SidePanel(props: SidePanelProps): ReactNode {
             onReadFile={props.onReadFile}
             onFocus={props.onFocusSelected}
             onClear={props.onClearSelection}
+            favoriteIds={props.favoriteIds}
+            onToggleFavorite={props.onToggleFavorite}
+            projectId={props.project?.id ?? "demo"}
+            showCodeIntel={props.showCodeIntel}
+            showNotes={props.showNotes}
+            showFavorites={props.showFavorites}
+            showMetadata={props.showMetadata}
           />
         ) : (
           <Overview
@@ -109,6 +130,15 @@ export function SidePanel(props: SidePanelProps): ReactNode {
           />
         )}
 
+        {props.project && props.showGit ? (
+          <GitPanel
+            projectId={props.project.id}
+            git={props.git}
+            onOpenPath={props.onOpenGitPath}
+          />
+        ) : null}
+
+        {props.showDiagnostics ? (
         <details className={styles.section}>
           <summary className={styles.sectionSummary}>Diagnostics</summary>
           <Metric label="Niveau de détail" value={props.snapshot?.lodLabel ?? "—"} />
@@ -162,7 +192,9 @@ export function SidePanel(props: SidePanelProps): ReactNode {
             }
           />
         </details>
+        ) : null}
 
+        {props.showLegend ? (
         <section className={styles.section}>
           <SectionTitle>Légende</SectionTitle>
           <div className={styles.legend}>
@@ -181,6 +213,7 @@ export function SidePanel(props: SidePanelProps): ReactNode {
             ))}
           </div>
         </section>
+        ) : null}
 
         <section className={styles.section}>
           <SectionTitle>Navigation</SectionTitle>
@@ -195,7 +228,7 @@ export function SidePanel(props: SidePanelProps): ReactNode {
             <KeyRow keys={MOD_LABEL + "+G"} action="Résultat suivant" />
             <KeyRow keys={SHIFT_LABEL + "+" + MOD_LABEL + "+G"} action="Résultat précédent" />
             <KeyRow keys={MOD_LABEL + "+K"} action="Palette de commandes" />
-            <KeyRow keys="H / M" action="Masquer ou afficher HUD / mini-carte" />
+            <KeyRow keys="H / M / L" action="Masquer ou afficher HUD / mini-carte / légende" />
             <KeyRow keys="?" action="Afficher les raccourcis" />
             <KeyRow keys="Échap" action="Fermer la lecture" />
             <KeyRow keys="+ / − · Page↑↓" action="Zoom avant / arrière" />
@@ -218,10 +251,24 @@ function SelectedDetails(props: {
   onReadFile: (fileId: string) => void;
   onFocus: () => void;
   onClear: () => void;
+  favoriteIds: readonly string[];
+  onToggleFavorite: (id: string) => void;
+  projectId: string;
+  showCodeIntel: boolean;
+  showNotes: boolean;
+  showFavorites: boolean;
+  showMetadata: boolean;
 }): ReactNode {
   const isFolder = props.node.type === "folder";
+  const favorite = props.favoriteIds.includes(props.node.id);
   const [copied, setCopied] = useState(false);
   const [revealState, setRevealState] = useState<"idle" | "busy" | "error">("idle");
+  const [note, setNote] = useState("");
+  const [noteSaved, setNoteSaved] = useState(false);
+  useEffect(() => {
+    setNote(getNote(props.projectId, props.node.id));
+    setNoteSaved(false);
+  }, [props.projectId, props.node.id]);
   const reveal = (): void => {
     setRevealState("busy");
     revealFile(props.node.id)
@@ -276,7 +323,43 @@ function SelectedDetails(props: {
         </div>
       )}
 
+      {props.showNotes ? (
+      <div className={styles.noteBox}>
+        <label htmlFor="node-note">Note locale</label>
+        <textarea
+          id="node-note"
+          value={note}
+          placeholder="Idée, rappel, point à vérifier…"
+          onChange={(event) => {
+            setNote(event.target.value);
+            setNoteSaved(false);
+          }}
+        />
+        <div className={styles.noteActions}>
+          <span>{noteSaved ? "Note enregistrée." : "Stockée localement, hors projet."}</span>
+          <button
+            type="button"
+            onClick={() => {
+              saveNote(props.projectId, props.node.id, note);
+              setNoteSaved(true);
+            }}
+          >
+            Enregistrer
+          </button>
+        </div>
+      </div>
+      ) : null}
       <div className={styles.actions}>
+        {props.showFavorites ? (
+          <button
+            type="button"
+            className={styles.actionButton}
+            onClick={() => props.onToggleFavorite(props.node.id)}
+            title={favorite ? "Retirer des favoris" : "Ajouter aux favoris"}
+          >
+            {favorite ? "★ Épinglé" : "☆ Épingler"}
+          </button>
+        ) : null}
         {props.node.type === "file" ? (
           <button
             type="button"
@@ -313,21 +396,23 @@ function SelectedDetails(props: {
 
       {props.node.type === "file" ? (
         <>
-          {props.project ? (
+          {props.project && props.showCodeIntel ? (
             <CodeIntelPanel
               fileId={props.node.id}
               onRevealLine={props.onRevealLine}
               onNavigateFile={(fileId) => props.onRevealLine(fileId, 1)}
             />
           ) : null}
-          <details className={styles.metadataDetails}>
-            <summary>Métadonnées JSON</summary>
-            <Suspense fallback={<div className={styles.editorPlaceholder} />}>
-              <MetadataView value={props.metadata} />
-            </Suspense>
-          </details>
+          {props.showMetadata ? (
+            <details className={styles.metadataDetails}>
+              <summary>Métadonnées JSON</summary>
+              <Suspense fallback={<div className={styles.editorPlaceholder} />}>
+                <MetadataView value={props.metadata} />
+              </Suspense>
+            </details>
+          ) : null}
         </>
-      ) : (
+      ) : props.showMetadata ? (
         <>
           <div className={styles.metadataHead}>
             <SectionTitle>Métadonnées</SectionTitle>
@@ -336,7 +421,7 @@ function SelectedDetails(props: {
             <MetadataView value={props.metadata} />
           </Suspense>
         </>
-      )}
+      ) : null}
     </section>
   );
 }

@@ -1,11 +1,11 @@
 import type { CodeMapDataset, FileNode, MapSelection } from "../../types";
 import type { MapEngine, MapFrame } from "../engine/MapEngine";
-import { planCodeSurface, selectCodeTiles, type CodeSurfacePlan, type CodeTile } from "./codeLod";
+import { selectCodeTiles, type CodeSurfacePlan, type CodeTile } from "./codeLod";
 import { highlightCodeToHtml, sliceLines } from "./highlight";
 import { languageObject } from "./languages";
 import { PreviewCache, type PreviewEntry } from "./previewCache";
-import { ReadingSurface } from "./readingSurface";
-import { fetchBatchContent, fetchFileContent } from "../../services/api";
+import { ReadingWindowManager, type ReadingWindowSummary } from "./readingWindowManager";
+import { fetchBatchContent } from "../../services/api";
 import { demoCodeFor } from "../../features/demo/demoCode";
 import { fileKindCss } from "../renderer/theme";
 import styles from "../../components/CodeOverlay.module.css";
@@ -17,8 +17,6 @@ const MAX_SURFACES = 36;
 const PREVIEW_LINES = 48;
 const BATCH_SIZE = 24;
 const RETRY_MS = 6_000;
-const CHUNK_BYTES = 256 * 1024;
-const MAX_READ_BYTES = 4 * 1024 * 1024;
 const HIGHLIGHT_CACHE = 200;
 
 interface Surface {
@@ -48,6 +46,10 @@ export interface CodeOverlayOptions {
   readonly activatedId: string | null;
   readonly onCloseReading: () => void;
   readonly onReadingChange?: (open: boolean) => void;
+  readonly readingScrimOpacity?: number;
+  readonly onWindowsChange?: (windows: readonly ReadingWindowSummary[]) => void;
+  readonly multiWindow?: boolean;
+  readonly onCompare?: (fileId: string) => void;
 }
 
 /**
@@ -64,21 +66,12 @@ export class CodeOverlayController {
   private readonly disposers: (() => void)[] = [];
   private readonly demo: boolean;
   private dataset: CodeMapDataset;
-  private reading: ReadingSurface | null = null;
-  private readingNode: FileNode | null = null;
-  private readingToken = 0;
-  private nextOffset: number | null = null;
-  private loadingMore = false;
-  private loadedBytes = 0;
+  private readonly windows: ReadingWindowManager;
   private lastFrame: MapFrame | null = null;
   private timer: number | null = null;
   private disposed = false;
   private stamp = 0;
   private selectedId: string | null;
-  private activatedId: string | null;
-  private dismissedId: string | null = null;
-  private pendingReveal: number | null = null;
-  private insetRight = 0;
   private updates = 0;
   private lastUpdateMs = 0;
   private fetchBatches = 0;
@@ -90,9 +83,9 @@ export class CodeOverlayController {
   private fillScheduled = false;
   private fillFrame: number | null = null;
   private readonly onKeyDown = (event: KeyboardEvent): void => {
-    if (event.key === "Escape" && this.reading) {
+    if (event.key === "Escape") {
       event.preventDefault();
-      this.closeReading(true);
+      this.windows.closeActiveWindow();
     }
   };
 
@@ -100,7 +93,15 @@ export class CodeOverlayController {
     this.demo = options.dataset.source === "demo";
     this.dataset = options.dataset;
     this.selectedId = options.selectedId;
-    this.activatedId = options.activatedId;
+    this.windows = new ReadingWindowManager({
+      root: options.root,
+      dataset: options.dataset,
+      onWindowsChange: options.onWindowsChange ?? (() => {}),
+      onCloseReading: options.onCloseReading,
+      readingScrimOpacity: options.readingScrimOpacity,
+      multiWindow: options.multiWindow,
+      onCompare: options.onCompare,
+    });
   }
 
   start(): void {
@@ -115,41 +116,28 @@ export class CodeOverlayController {
     this.cache.clear();
     this.highlights.clear();
     this.failedAt.clear();
-    if (this.readingNode && !dataset.byId.has(this.readingNode.id)) {
-      this.closeReading(false);
-    }
+    this.windows.setDataset(dataset);
     this.refresh();
   }
 
   setSelected(id: string | null): void {
     if (this.selectedId === id) return;
     this.selectedId = id;
-    if (id === null || (this.dismissedId && this.dismissedId !== id)) {
-      this.dismissedId = null;
-    }
+    this.windows.setSelected(id);
     this.refresh();
   }
 
   /** Width covered by an overlaying side panel at narrow viewports. */
-  setInsetRight(value: number): void {
-    const next = Math.max(0, Math.round(value));
-    if (next === this.insetRight) return;
-    this.insetRight = next;
-    this.refresh();
+  setInsetRight(_value: number): void {
+    // Reading windows use the map workspace directly; no horizontal inset.
   }
 
   setActivated(id: string | null): void {
-    this.activatedId = id;
-    if (id) this.dismissedId = null;
-    this.refresh();
+    this.windows.setActivated(id);
   }
 
   revealLine(line: number): void {
-    this.pendingReveal = line;
-    if (this.reading) {
-      this.reading.revealLine(line);
-      this.pendingReveal = null;
-    }
+    if (this.selectedId) this.windows.revealLine(this.selectedId, line);
   }
 
   destroy(): void {
@@ -165,8 +153,7 @@ export class CodeOverlayController {
       cancelAnimationFrame(this.fillFrame);
       this.fillFrame = null;
     }
-    this.reading?.destroy();
-    this.reading = null;
+    this.windows.destroy();
     for (const surface of this.surfaces) surface.el.remove();
     this.surfaces.length = 0;
     this.cache.clear();
@@ -215,42 +202,25 @@ export class CodeOverlayController {
       fetchBytes: this.fetchBytes,
       selectMs: this.selectMs,
       staticMs: this.staticMs,
-      reading: this.reading?.currentFileId ?? null,
+      reading: this.windows.activeFileId,
     };
   }
 
   private applyFrame(frame: MapFrame): void {
     const selectStarted = performance.now();
     const camera = frame.camera;
-    const expandedId =
-      this.activatedId && this.activatedId === this.selectedId ? this.activatedId : null;
     const cap = frame.files.length > 40 ? 18 : MAX_SURFACES;
-    let tiles = selectCodeTiles(frame.files, camera, {
+    const tiles = selectCodeTiles(frame.files, camera, {
       selectedId: this.selectedId,
-      expandedId,
       maxSurfaces: cap + 1,
     });
-
-    if (this.dismissedId) {
-      const dismissed = this.dismissedId;
-      tiles = tiles.flatMap((tile) => {
-        if (tile.id !== dismissed) return [tile];
-        const plan = planCodeSurface(tile.width, tile.height, { selected: false });
-        return plan ? [{ ...tile, plan }] : [];
-      });
-    }
-
-    const readingIndex = tiles.findIndex((tile) => tile.plan.interactive);
-    const readingTile = readingIndex >= 0 ? tiles[readingIndex] ?? null : null;
-    const staticTiles = readingIndex >= 0 ? tiles.filter((_, index) => index !== readingIndex) : tiles;
 
     this.selectMs = performance.now() - selectStarted;
     const staticStarted = performance.now();
     this.renderBudget = 3;
     this.needsFill = false;
-    this.renderStatic(staticTiles.slice(0, cap));
+    this.renderStatic(tiles.slice(0, cap));
     this.staticMs = performance.now() - staticStarted;
-    this.renderReading(readingTile);
     if (this.needsFill && !this.fillScheduled) {
       this.fillScheduled = true;
       this.fillFrame = requestAnimationFrame(() => {
@@ -261,176 +231,36 @@ export class CodeOverlayController {
     }
   }
 
-  private renderReading(tile: CodeTile | null): void {
-    if (!tile) {
-      const keepOpen =
-        this.reading &&
-        this.readingNode &&
-        this.selectedId === this.readingNode.id &&
-        this.reading.element.style.display !== "none";
-      if (keepOpen) return;
-      if (this.reading) this.closeReading(false);
-      return;
-    }
-    const node = this.nodeFor(tile.id);
-    if (!node) {
-      this.closeReading(false);
-      return;
-    }
-    const reading = this.ensureReading();
-    reading.element.style.display = "flex";
-    this.positionReading(tile);
-    if (reading.currentFileId !== node.id) this.openReading(node);
-    this.options.onReadingChange?.(true);
-    if (this.pendingReveal) {
-      reading.revealLine(this.pendingReveal);
-      this.pendingReveal = null;
-    }
+  setReadingScrim(value: number): void {
+    this.windows.setReadingScrim(value);
   }
 
-  private ensureReading(): ReadingSurface {
-    if (this.reading) return this.reading;
-    const reading = new ReadingSurface(
-      () => this.closeReading(true),
-      () => this.refresh(),
-    );
-    reading.setLoadMoreHandler(() => void this.loadMore());
-    this.options.root.append(reading.element);
-    this.reading = reading;
-    return reading;
+  setMultiWindow(value: boolean): void {
+    this.windows.setMultiWindow(value);
   }
 
-  private openReading(node: FileNode): void {
-    const reading = this.ensureReading();
-    this.readingNode = node;
-    this.loadedBytes = 0;
-    if (this.demo) {
-      reading.setDocument(node, demoCodeFor(node));
-      this.nextOffset = null;
-      this.updateStatus(false);
-      reading.focus();
-      return;
-    }
-    this.nextOffset = null;
-    this.loadingMore = false;
-    this.loadedBytes = 0;
-    reading.setLoading(node);
-    reading.focus();
-    const token = ++this.readingToken;
-    const cached = this.cache.get(node.id);
-    if (cached && cached.content && !cached.binary && !cached.error) {
-      // The preview already contains the first lines; render immediately and
-      // fetch the full chunk in the background to avoid an empty surface.
-      reading.setDocument(node, cached.content);
-      reading.setStatus("Chargement de la suite…", false);
-    }
-    fetchFileContent(node.id, 0, CHUNK_BYTES)
-      .then((response) => {
-        if (this.disposed || token !== this.readingToken) return;
-        if (response.binary) {
-          reading.setMessage(response.message ?? "Fichier binaire : contenu non affiché.");
-          return;
-        }
-        reading.setDocument(node, response.content);
-        this.loadedBytes = response.content.length;
-        this.nextOffset = response.nextOffset ?? null;
-        if (this.loadedBytes >= MAX_READ_BYTES) this.nextOffset = null;
-        this.updateStatus(response.truncated && this.loadedBytes < MAX_READ_BYTES);
-      })
-      .catch((error: unknown) => {
-        if (this.disposed || token !== this.readingToken) return;
-        reading.setMessage(error instanceof Error ? error.message : "Lecture impossible.");
-      });
+  focusWindow(id: string): void {
+    this.windows.focusWindow(id);
   }
 
-  private loadMore(): void {
-    const node = this.readingNode;
-    const reading = this.reading;
-    if (!node || !reading || this.nextOffset === null || this.loadingMore) return;
-    if (this.loadedBytes >= MAX_READ_BYTES) {
-      this.nextOffset = null;
-      this.updateStatus(false);
-      return;
-    }
-    const offset = this.nextOffset;
-    this.loadingMore = true;
-    reading.setLoadingMore(true);
-    const token = this.readingToken;
-    fetchFileContent(node.id, offset, CHUNK_BYTES)
-      .then((response) => {
-        if (this.disposed || token !== this.readingToken) return;
-        if (!response.binary && response.content) {
-          reading.append(response.content);
-          this.loadedBytes += response.content.length;
-        }
-        this.nextOffset = response.nextOffset ?? null;
-        if (this.loadedBytes >= MAX_READ_BYTES) this.nextOffset = null;
-        this.loadingMore = false;
-        this.updateStatus(response.truncated && this.loadedBytes < MAX_READ_BYTES);
-      })
-      .catch(() => {
-        if (this.disposed || token !== this.readingToken) return;
-        this.loadingMore = false;
-        reading.setStatus("Chargement interrompu.", true);
-      });
+  minimizeWindow(id: string): void {
+    this.windows.minimizeWindow(id);
   }
 
-  private updateStatus(truncated: boolean): void {
-    const reading = this.reading;
-    if (!reading) return;
-    const lines = reading.lineCount();
-    const suffix = truncated
-      ? " · aperçu partiel"
-      : this.demo
-        ? " · démonstration"
-        : " · fichier complet";
-    reading.setStatus(lines.toLocaleString("fr-FR") + " lignes" + suffix, truncated);
+  restoreWindow(id: string): void {
+    this.windows.restoreWindow(id);
   }
 
-  private positionReading(tile: CodeTile): void {
-    const reading = this.reading;
-    if (!reading) return;
-    const vw = this.options.root.clientWidth || 1;
-    const vh = this.options.root.clientHeight || 1;
-    const usableW = Math.max(240, vw - this.insetRight);
-    const topInset = 48;
-    const bottomInset = vh > 520 ? 74 : 18;
-    const ratio = reading.isExpanded ? 0.96 : 0.82;
-    const margin = reading.isExpanded ? 8 : 12;
-    const maxW = Math.max(280, Math.min(usableW - margin * 2, Math.round(usableW * ratio)));
-    const maxH = Math.max(
-      180,
-      Math.min(vh - topInset - bottomInset, Math.round((vh - topInset - bottomInset) * ratio)),
-    );
-    const width = clamp(Math.max(tile.width, 560), 280, maxW);
-    const height = clamp(Math.max(tile.height, 380), 200, maxH);
-    const x = clamp(
-      tile.x + tile.width / 2 - width / 2,
-      margin,
-      Math.max(margin, usableW - width - margin),
-    );
-    const y = clamp(
-      tile.y + tile.height / 2 - height / 2,
-      topInset,
-      Math.max(topInset, vh - bottomInset - height),
-    );
-    reading.element.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0)`;
-    reading.element.style.width = width + "px";
-    reading.element.style.height = height + "px";
+  closeWindow(id: string): void {
+    this.windows.closeWindow(id);
   }
 
-  private closeReading(notify: boolean): void {
-    this.readingToken++;
-    if (notify) this.dismissedId = this.selectedId;
-    if (this.reading && this.reading.element.style.display !== "none") {
-      this.reading.element.style.display = "none";
-      this.options.onReadingChange?.(false);
-    }
-    // Free the document and the EditorView when the reading card is closed.
-    this.reading?.release();
-    this.readingNode = null;
-    this.nextOffset = null;
-    if (notify) this.options.onCloseReading();
+  tileWindows(): void {
+    this.windows.tileWindows();
+  }
+
+  resetWindowLayout(): void {
+    this.windows.resetLayout();
   }
 
   private renderStatic(tiles: readonly CodeTile[]): void {
@@ -742,9 +572,6 @@ function gutter(rows: number): string {
   return text;
 }
 
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value));
-}
 
 export function selectionId(selection: MapSelection | null): string | null {
   return selection && selection.kind === "file" ? selection.id : null;

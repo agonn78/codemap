@@ -1,5 +1,22 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { CodeMapDataset, MapSelection, MapSnapshot } from "../types";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import type {
+  CodeMapDataset,
+  MapColorMode,
+  MapSelection,
+  MapSnapshot,
+  ResolvedTheme,
+  ThemePreference,
+} from "../types";
 import type { LayoutResult } from "../types/layout";
 import { TopBar } from "../components/TopBar";
 import { MapCanvas } from "../components/MapCanvas";
@@ -8,6 +25,8 @@ import { ZoomHud } from "../components/ZoomHud";
 import { CommandPalette, type PaletteAction } from "../components/CommandPalette";
 import { ShortcutsDialog } from "../components/ShortcutsDialog";
 import { SettingsDialog } from "../components/SettingsDialog";
+import { MapLegend } from "../components/MapLegend";
+import { useGit } from "../features/git/useGit";
 import { GridIcon, SlidersIcon } from "../components/icons";
 import { SidePanel } from "../components/SidePanel";
 import { MapNavigation } from "../components/MapNavigation";
@@ -29,8 +48,31 @@ import {
   type ScrollMode,
 } from "../canvas/camera/scrollMode";
 import { dispatchSearchStep } from "../features/search/searchEvents";
+import { loadRecentIds, rememberRecentId } from "../features/navigation/recentFiles";
+import { loadFavoriteIds, toggleFavoriteId } from "../features/navigation/favorites";
+import {
+  DEFAULT_READING_SCRIM,
+  loadReadingScrim,
+  sanitizeReadingScrim,
+} from "../canvas/code/readingPreferences";
+import {
+  DEFAULT_THEME_PREFERENCE,
+  applyTheme,
+  resolveTheme,
+  sanitizeThemePreference,
+  systemTheme,
+  watchSystemTheme,
+} from "../utils/theme";
 import { fetchPreferences, savePreferences } from "../services/api";
 import { useBackendStatus } from "../hooks/useBackendStatus";
+import {
+  DEFAULT_FEATURES,
+  featurePresetFlags,
+  sanitizeFeatureFlags,
+  type FeatureFlags,
+  type FeatureId,
+  type FeaturePreset,
+} from "../features/preferences/features";
 import { formatNumber } from "../utils/format";
 import styles from "./App.module.css";
 
@@ -61,6 +103,8 @@ export function App(): ReactNode {
   const [layoutDataset, setLayoutDataset] = useState<CodeMapDataset | null>(null);
   const [snapshot, setSnapshot] = useState<MapSnapshot | null>(null);
   const [selection, setSelection] = useState<MapSelection | null>(null);
+  const [recentFileIds, setRecentFileIds] = useState<string[]>(() => loadRecentIds());
+  const [favoriteIds, setFavoriteIds] = useState<string[]>(() => loadFavoriteIds());
   const [revealLine, setRevealLine] = useState<{ fileId: string; line: number } | null>(null);
   const [engine, setEngine] = useState<MapEngine | null>(null);
   const [activatedId, setActivatedId] = useState<string | null>(null);
@@ -78,6 +122,14 @@ export function App(): ReactNode {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [hudVisible, setHudVisible] = useState(true);
   const [minimapVisible, setMinimapVisible] = useState(true);
+  const [readingScrim, setReadingScrim] = useState(() => loadReadingScrim());
+  const [features, setFeatures] = useState<FeatureFlags>(DEFAULT_FEATURES);
+  const [themePreference, setThemePreference] = useState<ThemePreference>(
+    DEFAULT_THEME_PREFERENCE,
+  );
+  const [resolvedTheme, setResolvedTheme] = useState<ResolvedTheme>(() => systemTheme());
+  const [colorMode, setColorMode] = useState<MapColorMode>("language");
+  const [legendOpen, setLegendOpen] = useState(false);
   const [ready, setReady] = useState(false);
   const [layoutBusy, setLayoutBusy] = useState(false);
   const [engineError, setEngineError] = useState<string | null>(null);
@@ -98,12 +150,45 @@ export function App(): ReactNode {
   }, [selection, workspace.displayDataset]);
 
   const dataset = workspace.renderDataset;
+  const favoriteNodes = useMemo<SearchResult[]>(() => {
+    return favoriteIds
+      .flatMap((id) => {
+        const node = dataset?.byId.get(id);
+        if (!node || node.type === "folder" && node.path === "") return [];
+        return [{
+          id: node.id,
+          name: node.name,
+          path: node.path,
+          type: node.type,
+          language: node.type === "file" ? node.language : undefined,
+          extension: node.type === "file" ? node.extension : undefined,
+        }];
+      })
+      .slice(0, 6);
+  }, [dataset, favoriteIds]);
+  const recentNodes = useMemo<SearchResult[]>(() => {
+    return recentFileIds
+      .flatMap((id) => {
+        const node = dataset?.byId.get(id);
+        if (!node || node.type !== "file") return [];
+        return [{
+          id: node.id,
+          name: node.name,
+          path: node.path,
+          type: "file" as const,
+          language: node.language,
+          extension: node.extension,
+        }];
+      })
+      .slice(0, 6);
+  }, [dataset, recentFileIds]);
   const breadcrumb = useMemo(
     () => buildBreadcrumb(dataset, selection?.id ?? null),
     [dataset, selection?.id],
   );
   const mode = workspace.mode;
   const project = workspace.project;
+  const git = useGit(features.git ? (project?.id ?? null) : null);
 
   const handleEngineReady = useCallback((next: MapEngine | null) => {
     engineRef.current = next;
@@ -144,6 +229,11 @@ export function App(): ReactNode {
 
   useEffect(() => {
     selectionRef.current = selection;
+    if (selection?.kind !== "file") return;
+    setRecentFileIds((current) => {
+      if (current[0] === selection.id) return current;
+      return rememberRecentId(selection.id);
+    });
   }, [selection]);
 
   const syncHistory = useCallback(() => {
@@ -305,6 +395,17 @@ export function App(): ReactNode {
     setScrollMode(DEFAULT_SCROLL_MODE);
     setHudVisible(true);
     setMinimapVisible(true);
+    setReadingScrim(DEFAULT_READING_SCRIM);
+    setThemePreference(DEFAULT_THEME_PREFERENCE);
+    setFeatures(DEFAULT_FEATURES);
+  }, []);
+
+  const changeFeature = useCallback((id: FeatureId, enabled: boolean) => {
+    setFeatures((current) => ({ ...current, [id]: enabled }));
+  }, []);
+
+  const applyFeaturePreset = useCallback((preset: FeaturePreset) => {
+    setFeatures(featurePresetFlags(preset));
   }, []);
 
   const paletteActions = useMemo<PaletteAction[]>(
@@ -367,6 +468,20 @@ export function App(): ReactNode {
         run: () => setMinimapVisible((value) => !value),
       },
       {
+        id: "git-refresh",
+        label: "Actualiser l'état Git",
+        hint: "Branche et diffs",
+        keywords: "git status diff commits",
+        run: git.refresh,
+      },
+      {
+        id: "legend",
+        label: legendOpen ? "Masquer la légende" : "Afficher la légende",
+        hint: "L",
+        keywords: "couleurs langage taille age",
+        run: () => setLegendOpen((value) => !value),
+      },
+      {
         id: "shortcuts",
         label: "Raccourcis clavier",
         hint: "?",
@@ -375,13 +490,34 @@ export function App(): ReactNode {
       },
       {
         id: "settings",
-        label: "Réglages d'interaction",
-        hint: "Vitesses et défilement",
-        keywords: "preferences zoom pan trackpad",
+        label: "Configuration et fonctionnalités",
+        hint: "Préférences",
+        keywords: "preferences features fonctionnalités zoom pan trackpad",
         run: () => setSettingsOpen(true),
       },
+    ].filter((action) => {
+      if (action.id === "hud") return features.zoomHud;
+      if (action.id === "minimap") return features.minimap;
+      if (action.id === "legend") return features.legend;
+      if (action.id === "git-refresh") return features.git;
+      return true;
+    }),
+    [
+      features.git,
+      features.legend,
+      features.minimap,
+      features.zoomHud,
+      git.refresh,
+      hudVisible,
+      legendOpen,
+      loadDemo,
+      minimapVisible,
+      panelOpen,
+      recenter,
+      workspace.refreshProjects,
+      zoomIn,
+      zoomOut,
     ],
-    [hudVisible, loadDemo, minimapVisible, panelOpen, recenter, workspace.refreshProjects, zoomIn, zoomOut],
   );
 
   useEffect(() => {
@@ -412,6 +548,7 @@ export function App(): ReactNode {
   }, []);
 
   useEffect(() => {
+    if (!features.navigation) return;
     const onKeyDown = (event: KeyboardEvent): void => {
       if (!event.altKey) return;
       const target = event.target;
@@ -434,7 +571,7 @@ export function App(): ReactNode {
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [goBack, goForward]);
+  }, [features.navigation, goBack, goForward]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -475,7 +612,7 @@ export function App(): ReactNode {
           return;
         }
         if (key === "[" || key === "]") {
-          if (inEditable || dialogOpen) return;
+          if (!features.navigation || inEditable || dialogOpen) return;
           event.preventDefault();
           if (key === "[") goBack();
           else goForward();
@@ -485,14 +622,19 @@ export function App(): ReactNode {
 
       if (!mod && !event.altKey && !dialogOpen && !inEditable) {
         const plain = event.key.toLowerCase();
-        if (plain === "h") {
+        if (plain === "h" && features.zoomHud) {
           event.preventDefault();
           setHudVisible((value) => !value);
           return;
         }
-        if (plain === "m") {
+        if (plain === "m" && features.minimap) {
           event.preventDefault();
           setMinimapVisible((value) => !value);
+          return;
+        }
+        if (plain === "l" && features.legend) {
+          event.preventDefault();
+          setLegendOpen((value) => !value);
           return;
         }
       }
@@ -516,6 +658,7 @@ export function App(): ReactNode {
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [
     commandOpen,
+    features,
     focusSearch,
     goBack,
     goForward,
@@ -526,6 +669,19 @@ export function App(): ReactNode {
     settingsOpen,
     shortcutsOpen,
   ]);
+
+  useEffect(() => {
+    const update = (): void => {
+      setResolvedTheme(resolveTheme(themePreference, systemTheme() === "dark"));
+    };
+    update();
+    if (themePreference !== "system") return;
+    return watchSystemTheme(update);
+  }, [themePreference]);
+
+  useLayoutEffect(() => {
+    applyTheme(resolvedTheme);
+  }, [resolvedTheme]);
 
   useEffect(() => {
     let disposed = false;
@@ -543,6 +699,15 @@ export function App(): ReactNode {
         if (typeof hud === "boolean") setHudVisible(hud);
         const minimap = values["ui.minimapVisible"];
         if (typeof minimap === "boolean") setMinimapVisible(minimap);
+        setReadingScrim(sanitizeReadingScrim(values["ui.readingScrim"]));
+        setFeatures(sanitizeFeatureFlags(values["ui.features"]));
+        setThemePreference(sanitizeThemePreference(values["ui.theme"]));
+        const mode = values["ui.colorMode"];
+        if (mode === "language" || mode === "size" || mode === "age" || mode === "git") {
+          setColorMode(mode);
+        }
+        const legend = values["ui.legendOpen"];
+        if (typeof legend === "boolean") setLegendOpen(legend);
       })
       .catch(() => {
         setPreferencesLoaded(true);
@@ -568,6 +733,10 @@ export function App(): ReactNode {
   useEffect(() => {
     engineRef.current?.setScrollMode(scrollMode);
   }, [scrollMode, engine]);
+
+  useEffect(() => {
+    engineRef.current?.setColorMode(colorMode, git.statuses);
+  }, [colorMode, git.statuses, engine]);
 
   useEffect(() => {
     if (!preferencesLoaded) return;
@@ -623,6 +792,69 @@ export function App(): ReactNode {
     }, 450);
     return () => window.clearTimeout(timer);
   }, [minimapVisible, preferencesLoaded]);
+
+  useEffect(() => {
+    if (!preferencesLoaded) return;
+    const timer = window.setTimeout(() => {
+      preferencesRef.current = { ...preferencesRef.current, "ui.readingScrim": readingScrim };
+      savePreferences({ "ui.readingScrim": readingScrim }).catch(() => {
+        // Offline mode: preference persistence is best effort.
+      });
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [readingScrim, preferencesLoaded]);
+
+  useEffect(() => {
+    if (!preferencesLoaded) return;
+    const timer = window.setTimeout(() => {
+      preferencesRef.current = { ...preferencesRef.current, "ui.colorMode": colorMode };
+      savePreferences({ "ui.colorMode": colorMode }).catch(() => {
+        // Offline mode: preference persistence is best effort.
+      });
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [colorMode, preferencesLoaded]);
+
+  useEffect(() => {
+    if (!preferencesLoaded) return;
+    const timer = window.setTimeout(() => {
+      preferencesRef.current = { ...preferencesRef.current, "ui.theme": themePreference };
+      savePreferences({ "ui.theme": themePreference }).catch(() => {
+        // Offline mode: preference persistence is best effort.
+      });
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [themePreference, preferencesLoaded]);
+
+  useEffect(() => {
+    if (!preferencesLoaded) return;
+    const timer = window.setTimeout(() => {
+      preferencesRef.current = { ...preferencesRef.current, "ui.legendOpen": legendOpen };
+      savePreferences({ "ui.legendOpen": legendOpen }).catch(() => {
+        // Offline mode: preference persistence is best effort.
+      });
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [legendOpen, preferencesLoaded]);
+
+  useEffect(() => {
+    if (!preferencesLoaded) return;
+    const timer = window.setTimeout(() => {
+      preferencesRef.current = { ...preferencesRef.current, "ui.features": features };
+      savePreferences({ "ui.features": features }).catch(() => {
+        // Offline mode: preference persistence is best effort.
+      });
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [features, preferencesLoaded]);
+
+  useEffect(() => {
+    if (!features.git && colorMode === "git") setColorMode("language");
+  }, [features.git, colorMode]);
+
+  useEffect(() => {
+    if (!features.legend && legendOpen) setLegendOpen(false);
+  }, [features.legend, legendOpen]);
 
   useEffect(() => {
     if (!preferencesHydrated.current) {
@@ -703,9 +935,11 @@ export function App(): ReactNode {
         folderCount={currentDataset.stats.folders}
         mode={mode}
         panelOpen={panelOpen}
+        showSearch={features.search}
         busy={busy}
         search={search}
         onTogglePanel={() => setPanelOpen((value) => !value)}
+        onOpenSettings={() => setSettingsOpen(true)}
         onRecenter={recenter}
         onLoadDemo={loadDemo}
         demoFileCount={DEMO_FILE_COUNT}
@@ -736,25 +970,27 @@ export function App(): ReactNode {
             onError={handleError}
             onEngineReady={handleEngineReady}
           />
-          <MapNavigation
-            items={breadcrumb}
-            canBack={historyFlags.back}
-            canForward={historyFlags.forward}
-            onBack={goBack}
-            onForward={goForward}
-            onHome={() => {
-              const target = engineRef.current?.recenter();
-              recordTarget(target ?? null, selectionRef.current?.id ?? null);
-            }}
-            onNavigate={(id) => {
-              if (id === dataset?.rootId) {
+          {features.navigation ? (
+            <MapNavigation
+              items={breadcrumb}
+              canBack={historyFlags.back}
+              canForward={historyFlags.forward}
+              onBack={goBack}
+              onForward={goForward}
+              onHome={() => {
                 const target = engineRef.current?.recenter();
-                recordTarget(target ?? null, null);
-              } else {
-                navigateToNode(id);
-              }
-            }}
-          />
+                recordTarget(target ?? null, selectionRef.current?.id ?? null);
+              }}
+              onNavigate={(id) => {
+                if (id === dataset?.rootId) {
+                  const target = engineRef.current?.recenter();
+                  recordTarget(target ?? null, null);
+                } else {
+                  navigateToNode(id);
+                }
+              }}
+            />
+          ) : null}
           <Suspense fallback={null}>
             <CodeOverlay
               engine={engine}
@@ -765,6 +1001,8 @@ export function App(): ReactNode {
                 revealLine && revealLine.fileId === selection?.id ? revealLine.line : null
               }
               panelOpen={panelOpen}
+              readingScrimOpacity={readingScrim}
+              multiWindow={features.multiWindow}
               onCloseReading={() => {
                 // Keep the selection and breadcrumb; only the card closes.
                 setActivatedId(null);
@@ -773,7 +1011,7 @@ export function App(): ReactNode {
               }}
             />
           </Suspense>
-          {hudVisible ? (
+          {features.zoomHud && hudVisible ? (
             <ZoomHud
               snapshot={snapshot}
               onZoomIn={zoomIn}
@@ -787,7 +1025,7 @@ export function App(): ReactNode {
               onOpenSettings={() => setSettingsOpen(true)}
               onHide={() => setHudVisible(false)}
             />
-          ) : (
+          ) : features.zoomHud ? (
             <button
               type="button"
               className={styles.overlayRestore}
@@ -797,15 +1035,36 @@ export function App(): ReactNode {
               <SlidersIcon size={14} />
               HUD
             </button>
-          )}
-          {minimapVisible ? (
+          ) : null}
+          {features.legend ? (
+            <div className={styles.legendDock}>
+              <button
+                type="button"
+                className={styles.legendToggle}
+                onClick={() => setLegendOpen((value) => !value)}
+                aria-expanded={legendOpen}
+                title="Légende et mode de couleur (L)"
+              >
+                Légende
+              </button>
+              {legendOpen ? (
+                <MapLegend
+                  mode={colorMode}
+                  onModeChange={setColorMode}
+                  gitStatuses={git.statuses}
+                  allowGit={features.git}
+                />
+              ) : null}
+            </div>
+          ) : null}
+          {features.minimap && minimapVisible ? (
             <Minimap
               layout={layout}
               snapshot={snapshot}
               onNavigate={navigate}
               onHide={() => setMinimapVisible(false)}
             />
-          ) : (
+          ) : features.minimap ? (
             <button
               type="button"
               className={styles.overlayRestore + " " + styles.overlayRestoreRight}
@@ -815,20 +1074,22 @@ export function App(): ReactNode {
               <GridIcon size={14} />
               Mini-carte
             </button>
-          )}
-          <div className={styles.mapBadge}>
-            <span
-              className={styles.badgeDot + " " + (mode === "project" ? styles.badgeDotReal : "")}
-            />
-            {!snapshot
-              ? "Initialisation"
-              : snapshot.lod === "far"
-                ? snapshot.totalFiles.toLocaleString("fr-FR") + " fichiers · vue d'ensemble"
-                : snapshot.visibleFiles.toLocaleString("fr-FR") + " fichiers visibles"}
-            {mode === "project" && project ? (
-              <span className={styles.badgeProject}>révision {project.revision}</span>
-            ) : null}
-          </div>
+          ) : null}
+          {features.mapBadge ? (
+            <div className={styles.mapBadge}>
+              <span
+                className={styles.badgeDot + " " + (mode === "project" ? styles.badgeDotReal : "")}
+              />
+              {!snapshot
+                ? "Initialisation"
+                : snapshot.lod === "far"
+                  ? snapshot.totalFiles.toLocaleString("fr-FR") + " fichiers · vue d'ensemble"
+                  : snapshot.visibleFiles.toLocaleString("fr-FR") + " fichiers visibles"}
+              {mode === "project" && project ? (
+                <span className={styles.badgeProject}>révision {project.revision}</span>
+              ) : null}
+            </div>
+          ) : null}
 
           {showComputeOverlay ? (
             <div className={styles.scanOverlay}>
@@ -907,11 +1168,27 @@ export function App(): ReactNode {
           }}
           onClose={() => setPanelOpen(false)}
           onFocusSelected={focusSelected}
+          favoriteIds={favoriteIds}
+          onToggleFavorite={(id) => setFavoriteIds((current) => toggleFavoriteId(id, current))}
+          git={git}
+          onOpenGitPath={(path) => {
+            const node = [...workspace.displayDataset.byId.values()].find(
+              (candidate) => candidate.type === "file" && candidate.path === path,
+            );
+            if (node) navigateToNode(node.id);
+          }}
           onClearSelection={() => {
             engineRef.current?.select(null);
             setActivatedId(null);
             setRevealLine(null);
           }}
+          showGit={features.git}
+          showCodeIntel={features.codeIntel}
+          showNotes={features.notes}
+          showFavorites={features.favorites}
+          showDiagnostics={features.diagnostics}
+          showMetadata={features.metadata}
+          showLegend={features.legend}
         />
       </div>
 
@@ -923,6 +1200,11 @@ export function App(): ReactNode {
 
       <SettingsDialog
         open={settingsOpen}
+        features={features}
+        onFeatureChange={changeFeature}
+        onFeaturePreset={applyFeaturePreset}
+        theme={themePreference}
+        onThemeChange={setThemePreference}
         zoomSpeed={zoomSpeed}
         panSpeed={panSpeed}
         scrollMode={scrollMode}
@@ -930,6 +1212,8 @@ export function App(): ReactNode {
         minimapVisible={minimapVisible}
         onHudVisibleChange={setHudVisible}
         onMinimapVisibleChange={setMinimapVisible}
+        readingScrim={readingScrim}
+        onReadingScrimChange={(value) => setReadingScrim(sanitizeReadingScrim(value))}
         onZoomSpeedChange={(value) => setZoomSpeed(sanitizeZoomSpeed(value))}
         onPanSpeedChange={(value) => setPanSpeed(sanitizePanSpeed(value))}
         onScrollModeChange={(value) => setScrollMode(sanitizeScrollMode(value))}
@@ -940,6 +1224,8 @@ export function App(): ReactNode {
       <CommandPalette
         open={commandOpen}
         dataset={currentDataset}
+        favoriteNodes={features.favorites ? favoriteNodes : []}
+        recentNodes={features.recent ? recentNodes : []}
         actions={paletteActions}
         onOpenNode={(id) => navigateToNode(id)}
         onClose={() => setCommandOpen(false)}

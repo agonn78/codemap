@@ -20,6 +20,7 @@ export class LabelPool {
   private readonly entries: Text[] = [];
   private readonly style: TextStyle;
   private readonly resolution: number;
+  private readonly strokeWidth: number;
   private used = 0;
 
   constructor(
@@ -36,6 +37,15 @@ export class LabelPool {
       stroke: style.stroke,
     });
     this.resolution = resolution;
+    this.strokeWidth = style.stroke?.width ?? 0;
+  }
+
+  /** Repaints every cached label after a theme switch (no texture allocation). */
+  setPalette(fill: number, strokeColor: number): void {
+    this.style.fill = fill;
+    if (this.strokeWidth > 0) {
+      this.style.stroke = { color: strokeColor, width: this.strokeWidth };
+    }
   }
 
   begin(): void {

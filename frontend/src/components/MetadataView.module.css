@@ -1,6 +1,6 @@
 .editor {
-  border: 1px solid #1b2634;
+  border: 1px solid var(--border);
   border-radius: 4px;
-  background: #0a0e14;
+  background: var(--surface-input);
   overflow: hidden;
 }

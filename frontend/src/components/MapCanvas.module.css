@@ -2,7 +2,7 @@
   position: absolute;
   inset: 0;
   overflow: hidden;
-  background: #0b0e13;
+  background: var(--canvas);
 }
 
 .host :global(canvas) {
@@ -27,8 +27,8 @@
   align-items: center;
   gap: 14px;
   padding: 14px 18px;
-  background: rgba(13, 18, 25, 0.92);
-  border: 1px solid #202c3b;
+  background: var(--loading-bg);
+  border: 1px solid var(--border-hover);
   border-radius: 7px;
   color: var(--text);
   backdrop-filter: blur(10px);
@@ -53,19 +53,19 @@
 .spinner {
   width: 18px;
   height: 18px;
-  border: 2px solid #24364c;
+  border: 2px solid var(--border-hover);
   border-top-color: var(--accent);
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
 }
 
 .error {
-  border-color: #4a2a2a;
-  background: rgba(30, 16, 18, 0.94);
+  border-color: var(--danger-border);
+  background: var(--danger-bg-translucent);
 }
 
 .error strong {
-  color: #e7a8a8;
+  color: var(--danger-strong);
 }
 
 @keyframes spin {
@@ -75,6 +75,6 @@
 }
 :global(html[data-browser="safari"]) .loading,
 :global(html[data-browser="safari"]) .error {
-  background: #0d1219;
+  background: var(--surface);
   backdrop-filter: none;
 }

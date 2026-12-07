@@ -3,8 +3,10 @@ import type {
   CodeMapDataset,
   HitResult,
   LodProfile,
+  MapColorMode,
   MapSelection,
   MapSnapshot,
+  GitFileStatus,
   Vec2,
 } from "../../types";
 import type { FileBox, FolderBox, LayoutResult, LayoutStrategy } from "../../types/layout";
@@ -78,6 +80,8 @@ export class MapEngine {
   private zoomSpeed = DEFAULT_ZOOM_SPEED;
   private panSpeed = DEFAULT_PAN_SPEED;
   private scrollMode: ScrollMode = DEFAULT_SCROLL_MODE;
+  private colorMode: MapColorMode = "language";
+  private gitStatuses: ReadonlyMap<string, GitFileStatus> = new Map();
 
   private app: Application | null = null;
   private renderer: MapRenderer | null = null;
@@ -161,6 +165,7 @@ export class MapEngine {
     this.host.appendChild(app.canvas);
 
     this.renderer = new MapRenderer(app);
+    this.renderer.setColorMode(this.colorMode, this.gitStatuses);
     this.camera.setViewport(size.width, size.height);
     this.resize();
     this.attachInput(app.canvas);
@@ -296,6 +301,16 @@ export class MapEngine {
   setScrollMode(mode: ScrollMode): void {
     this.scrollMode = sanitizeScrollMode(mode);
     this.controller?.setScrollMode(this.scrollMode);
+  }
+
+  setColorMode(
+    mode: MapColorMode,
+    gitStatuses?: ReadonlyMap<string, GitFileStatus>,
+  ): void {
+    this.colorMode = mode;
+    if (gitStatuses) this.gitStatuses = gitStatuses;
+    this.renderer?.setColorMode(this.colorMode, this.gitStatuses);
+    this.requestRender();
   }
 
   zoomBy(factor: number, anchor?: Vec2): void {

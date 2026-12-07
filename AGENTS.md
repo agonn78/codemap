@@ -195,10 +195,14 @@ Deux LOD complémentaires :
   visibles. Budget de 3 nouveaux contenus par frame, complété par rAF.
 - Aperçus : 48 lignes, batch de 24 identifiants, 96 Kio/fichier, 1,5 Mio au
   total ; caches 240 prévisualisations et 200 surlignages.
-- `ReadingSurface` : **une seule instance CodeMirror** pour le fichier
-  sélectionné/activé. Lecture seule, numéros de ligne, recherche `⌘F` (Ctrl+F
-hors macOS),
-  bouton d'agrandissement, thème sombre, fermeture sans perdre la sélection.
+- `ReadingWindowManager` crée jusqu'à **8 surfaces CodeMirror** (4 visibles),
+  les réduit dans un dock, restaure leur géométrie et persiste la session par
+  projet. Chaque `ReadingSurface` est en lecture seule, avec numéros de ligne,
+  recherche `⌘F` (Ctrl+F hors macOS), agrandissement et fermeture sans perdre la
+  sélection.
+- `CompareDialog` ouvre un **MergeView CodeMirror** entre deux fenêtres : diff
+  ligne à ligne, ajouts/suppressions colorés, navigation entre changements,
+  plafond de 512 Kio par fichier.
 - Lecture par blocs de **256 Kio**, plafond **4 Mio** par fichier. Le contenu
   binaire ou non UTF-8 n'est jamais rendu.
 - Coloration par les parseurs Lezer de CodeMirror, HTML échappé, classes stables.
@@ -264,6 +268,23 @@ commit `c8e9960`. Re-vérifier avant de s'appuyer sur ce tableau.
 - LOD carte et LOD code, surfaces inline, lecture CodeMirror, recherche dans le
   fichier, agrandissement, lecture par blocs.
 - Recherche nom/chemin (backend et démo) et recherche de contenu FTS5.
+- **Git Intelligence** : statut porcelain v2, branche/HEAD, ahead/behind,
+  commits récents, diff index/travail borné, panneau latéral, coloration des
+  fichiers modifiés et agrégation par dossier.
+- **Modes de couleur** : langage, taille, âge, Git ; légende interactive (`L`).
+- **Lecture multi-fenêtres** : 4 fenêtres visibles / 8 ouvertes, dock de
+  réduction en bas, restauration, disposition côte à côte, glisser/réduire,
+  persistance de session par projet.
+- **Comparaison** : diff ligne à ligne MergeView entre deux fenêtres, ajouts et
+  suppressions surlignés, navigation entre changements.
+- **Configuration** : profils Tout activer / Mode épuré et interrupteurs par
+  fonctionnalité, persistés dans `ui.features`.
+- **Navigation locale** : favoris épinglés, fichiers récents dans `⌘K`, notes
+  locales par fichier/dossier.
+- **Thème** : Sombre / Clair / Système, tokens CSS centralisés et palette PixiJS
+  recolorée sans recalculer le layout.
+- **Qualité** : Playwright Chromium + WebKit, audits axe (aucune violation
+  critique/sérieuse), captures visuelles de référence et checklist VoiceOver.
 - Symboles/imports Go AST et fournisseurs lexicaux, résolution best-effort,
   graphe borné, panneau d'intelligence.
 - Fil d'Ariane, historique Alt+←/→ et ⌘[ / ⌘], déplacement clavier
@@ -280,9 +301,9 @@ commit `c8e9960`. Re-vérifier avant de s'appuyer sur ce tableau.
   AppleScript `osascript`), jetons à usage unique.
 - Watcher fsnotify batché, mises à jour de métadonnées et réconciliation.
 - UI embarquée `embed.FS`, serveur loopback, en-têtes de sécurité.
-- CI GitHub Actions verte (3 OS, 5 compilations), chaîne Release prête mais aucun tag publié, scripts de build portables.
-- Tests backend, tests frontend (82 passed, 1 stress skipped au dernier run),
-  `go vet`.
+- CI GitHub Actions verte (3 OS, 5 compilations), releases `v0.1.0`, `v0.1.1` et `v0.1.2` publiées, scripts de build portables.
+- Tests backend, tests frontend (127 passed, 1 stress skipped), Playwright
+  Chromium + WebKit (28 tests fonctionnels/axe + 4 captures), `go vet`.
 
 ### Implémenté mais partiellement validé
 
@@ -305,12 +326,9 @@ commit `c8e9960`. Re-vérifier avant de s'appuyer sur ce tableau.
 
 ### Non implémenté
 
-- **Mission 010 Git Intelligence** : uniquement un design
-  (`docs/GIT_INTEGRATION_DESIGN.md`) ; aucun package `gitinfo`, aucune route
-  `/api/v1/git`, aucun rendu Git sur la carte.
 - Installeurs natifs signés (MSI/NSIS, deb/rpm, AppImage, DMG) : recettes
   documentées, non produits.
-- Édition de code, annotations, favoris, export PNG/SVG, liens locaux.
+- Édition de code, export PNG/SVG, liens locaux.
 - Authentification, multi-utilisateur, plugins, synchronisation cloud.
 - Keymap CodeMirror complète (flèches/PageUp) et accessibilité clavier totale
   (VoiceOver, contrastes).
@@ -407,7 +425,7 @@ cd frontend && npm ci && npm run dev   # http://localhost:5173
 
 Selon le changement : `README.md`, `docs/ARCHITECTURE.md`, `API.md`,
 `SECURITY.md`, `PERFORMANCE.md`, `BUILD.md`, `SEARCH.md`,
-`CODE_INTELLIGENCE.md`, `INLINE_CODE.md`, `ROADMAP.md`, `MASTER_PLAN.md`.
+`CODE_INTELLIGENCE.md`, `INLINE_CODE.md`, `TESTING.md`, `ROADMAP.md`, `MASTER_PLAN.md`.
 Mettre aussi à jour `AGENTS.md` si l'architecture, l'état fonctionnel, les
 limites ou la roadmap changent. Les mesures doivent préciser l'environnement,
 le commit et la méthode. Pour une release, maintenir `docs/RELEASE.md` et
@@ -482,6 +500,13 @@ Le test `internal/webui` vérifie l'interface réellement embarquée. Sans build
 frontend, `index.html` est absent et le handler répond **503** : ce n'est pas un
 test à assouplir, c'est l'ordre du workflow qui doit rester correct.
 
+### CI — job `e2e` (manuel)
+
+Déclenché par `workflow_dispatch` avec `run_e2e=true`. Installe Playwright
+Chromium + WebKit, construit l'interface et le binaire, exécute les tests
+fonctionnels et axe (captures `@visual` exclues), puis publie le rapport en
+artefact. Le job régulier `test`/`build` reste inchangé.
+
 ### CI — job `build` (5 compilations)
 
 linux/amd64, linux/arm64, windows/amd64, darwin/arm64, darwin/amd64. Chaque job
@@ -496,8 +521,8 @@ Le workflow `release.yml` valide le tag (format, commit exact, appartenance à
 `main`), exécute les tests, construit windows/amd64 et linux/amd64, vérifie leur
 démarrage, produit les archives et `SHA256SUMS`, puis publie une GitHub Release.
 Un dispatch **sans tag** est un dry-run et ne publie jamais. Un dispatch avec un
-tag explicite, ou un push de tag, publie après validation. Tags créés : `v0.1.0`
-et `v0.1.1` ; voir `docs/RELEASE.md`.
+tag explicite, ou un push de tag, publie après validation. Tags créés : `v0.1.0`,
+`v0.1.1` et `v0.1.2` ; voir `docs/RELEASE.md`.
 
 ### Commandes locales équivalentes
 
@@ -580,17 +605,17 @@ Commits de référence : `80e0107` (001–002), `9265313` (003–005), `e4a1f5a`
 
 ### Mission 010 — Git Intelligence
 
-**Non démarrée.** Seul le design existe : `docs/GIT_INTEGRATION_DESIGN.md`.
-Contenu prévu : détection du dépôt, branche/HEAD, statut porcelain v2, diff
-borné, commits récents, rendu non destructif sur les tuiles, mode changements,
-diff dans la carte, tests de dépôts propre/sale/sous-répertoire/absent.
-Aucune dépendance Git, aucun endpoint, aucun code n'est présent aujourd'hui.
+**Implémentée (v1, backend + interface).** Package `backend/internal/gitinfo`,
+routes `GET /api/v1/git/status`, `/file?path=`, `/commits`, panneau Git, diff
+index/travail, statuts sur la carte et mode de couleur Git. La comparaison de
+deux fichiers est fournie par `CompareDialog` (MergeView), pas par Git. Restent
+hors périmètre : blame et historique par ligne.
 
 ### Suites documentées (non planifiées précisément)
 
 - Installeurs natifs signés et paquets Linux/macOS.
 - Accessibilité clavier complète (dialogue, mini-carte, CodeMirror).
-- Filtres avancés, favoris/annotations locales, export PNG/SVG, liens locaux.
+- Filtres avancés, export PNG/SVG, liens locaux.
 - Extensions du graphe de dépendances / calques thématiques.
 - Optimisations de recherche et de rendu à très grande échelle.
 

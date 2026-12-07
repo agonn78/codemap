@@ -2,10 +2,12 @@ import { Application, Container, Graphics } from "pixi.js";
 import type { Camera } from "../camera/Camera";
 import type {
   CodeMapDataset,
-  FileKind,
   FolderNode,
+  GitFileStatus,
   LodProfile,
+  MapColorMode,
   Rect,
+  ResolvedTheme,
 } from "../../types";
 import type { FileBox, FolderBox, LayoutBox, LayoutResult } from "../../types/layout";
 import { formatBytes, plural } from "../../utils/format";
@@ -13,12 +15,14 @@ import { fitLabel } from "./labelMetrics";
 import { LabelPool } from "./LabelPool";
 import { GridLayer } from "./GridLayer";
 import {
-  ACCENT,
-  CANVAS_BACKGROUND,
+  DARK_CANVAS_PALETTE,
   FILE_COLORS,
-  LABEL_PRIMARY,
-  LABEL_SECONDARY,
+  canvasPalette,
+  fileColor,
   folderAccent,
+  folderColor,
+  worstGitStatus,
+  type CanvasPalette,
 } from "./theme";
 
 export interface RendererUpdateResult {
@@ -28,14 +32,13 @@ export interface RendererUpdateResult {
 interface RenderChunk {
   readonly key: string;
   readonly container: Container;
+  readonly graphics: Graphics;
+  readonly files: readonly FileBox[];
   readonly bounds: Rect;
   readonly fileCount: number;
 }
 
 const CHUNK_SIZE = 1500;
-const FILE_ALPHA = 0.62;
-const FOLDER_FILL_ALPHA = 0.04;
-const FOLDER_HEADER_ALPHA = 0.13;
 const TEXT_RESOLUTION = 2;
 
 export class MapRenderer {
@@ -48,6 +51,10 @@ export class MapRenderer {
   private readonly folderScreen = new Graphics();
   private readonly grid = new GridLayer();
 
+  private theme: ResolvedTheme = "dark";
+  private palette: CanvasPalette = DARK_CANVAS_PALETTE;
+  private themeObserver: MutationObserver | null = null;
+
   private readonly folderLabels: LabelPool;
   private readonly folderMeta: LabelPool;
   private readonly fileLabels: LabelPool;
@@ -56,12 +63,23 @@ export class MapRenderer {
   private chunks: RenderChunk[] = [];
   private readonly chunkByKey = new Map<string, RenderChunk>();
   private boxes: ReadonlyMap<string, LayoutBox> = new Map();
+  private folderBoxes: readonly FolderBox[] = [];
+  private readonly folderColors = new Map<string, number>();
   private dataset: CodeMapDataset | null = null;
   private selectionId: string | null = null;
   private hoverId: string | null = null;
+  private colorMode: MapColorMode = "language";
+  private gitStatuses: ReadonlyMap<string, GitFileStatus> = new Map();
   private readonly labelRects: Rect[] = [];
+  private lastCamera: Camera | null = null;
+  private lastProfile: LodProfile | null = null;
+  private lastVisibleFolders: readonly FolderBox[] = [];
+  private lastVisibleFiles: readonly FileBox[] = [];
 
   constructor(private readonly app: Application) {
+    this.theme = readDocumentTheme();
+    this.palette = canvasPalette(this.theme);
+    this.grid.setPalette(this.palette);
     this.world.addChild(this.folderLayer, this.fileLayer);
     this.app.stage.addChild(
       this.grid.graphics,
@@ -73,28 +91,82 @@ export class MapRenderer {
 
     this.folderLabels = new LabelPool(
       this.labelLayer,
-      { font: "folder", fontSize: 12, fill: LABEL_PRIMARY, fontWeight: "600", stroke: { color: 0x0b0e13, width: 3 } },
+      { font: "folder", fontSize: 12, fill: this.palette.labelPrimary, fontWeight: "600", stroke: { color: this.palette.labelStroke, width: 3 } },
       TEXT_RESOLUTION,
     );
     this.folderMeta = new LabelPool(
       this.labelLayer,
-      { font: "meta", fontSize: 10, fill: LABEL_SECONDARY, fontWeight: "400", stroke: { color: 0x0b0e13, width: 3 } },
+      { font: "meta", fontSize: 10, fill: this.palette.labelSecondary, fontWeight: "400", stroke: { color: this.palette.labelStroke, width: 3 } },
       TEXT_RESOLUTION,
     );
     this.fileLabels = new LabelPool(
       this.labelLayer,
-      { font: "file", fontSize: 11, fill: LABEL_PRIMARY, fontWeight: "500", stroke: { color: 0x0b0e13, width: 3 } },
+      { font: "file", fontSize: 11, fill: this.palette.labelPrimary, fontWeight: "500", stroke: { color: this.palette.labelStroke, width: 3 } },
       TEXT_RESOLUTION,
     );
     this.fileMeta = new LabelPool(
       this.labelLayer,
-      { font: "meta", fontSize: 10, fill: LABEL_SECONDARY, fontWeight: "400", stroke: { color: 0x0b0e13, width: 3 } },
+      { font: "meta", fontSize: 10, fill: this.palette.labelSecondary, fontWeight: "400", stroke: { color: this.palette.labelStroke, width: 3 } },
       TEXT_RESOLUTION,
     );
+
+    this.app.renderer.background.color = this.palette.background;
+    this.observeTheme();
   }
 
   get background(): number {
-    return CANVAS_BACKGROUND;
+    return this.palette.background;
+  }
+
+  getTheme(): ResolvedTheme {
+    return this.theme;
+  }
+
+  /**
+   * Switches the whole PixiJS palette (canvas, grid, labels, folders, selection)
+   * without touching the layout, the dataset or the camera.
+   */
+  setTheme(theme: ResolvedTheme): void {
+    if (theme === this.theme) return;
+    this.theme = theme;
+    this.palette = canvasPalette(theme);
+    this.app.renderer.background.color = this.palette.background;
+    this.grid.setPalette(this.palette);
+    this.folderLabels.setPalette(this.palette.labelPrimary, this.palette.labelStroke);
+    this.folderMeta.setPalette(this.palette.labelSecondary, this.palette.labelStroke);
+    this.fileLabels.setPalette(this.palette.labelPrimary, this.palette.labelStroke);
+    this.fileMeta.setPalette(this.palette.labelSecondary, this.palette.labelStroke);
+
+    if (this.dataset) {
+      this.clearFolders();
+      this.buildFolders(this.folderBoxes);
+      for (const chunk of this.chunks) {
+        this.drawChunkFiles(chunk.graphics, chunk.files);
+      }
+    }
+    // The ticker stops when idle: repaint screen-space layers from the last
+    // frame so a theme switch is visible without moving the camera.
+    if (this.lastCamera && this.lastProfile) {
+      this.grid.draw(this.lastCamera);
+      this.drawFolderScreen(this.lastCamera, this.lastProfile, this.lastVisibleFolders);
+      this.updateLabels(
+        this.lastCamera,
+        this.lastProfile,
+        this.lastVisibleFolders,
+        this.lastVisibleFiles,
+      );
+      this.drawOverlay(this.lastCamera);
+    }
+    this.app.render();
+  }
+
+  private observeTheme(): void {
+    if (typeof document === "undefined" || typeof MutationObserver === "undefined") return;
+    this.themeObserver = new MutationObserver(() => this.setTheme(readDocumentTheme()));
+    this.themeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-theme"],
+    });
   }
 
   setLayout(layout: LayoutResult, dataset: CodeMapDataset): void {
@@ -109,6 +181,7 @@ export class MapRenderer {
       this.clearScene();
       this.dataset = dataset;
       this.boxes = layout.boxes;
+      this.folderBoxes = layout.folders;
       this.selectionId = null;
       this.hoverId = null;
       this.buildFolders(layout.folders);
@@ -120,6 +193,7 @@ export class MapRenderer {
     const affectedChunks = this.collectAffectedChunks(layout, dataset);
     this.dataset = dataset;
     this.boxes = layout.boxes;
+    this.folderBoxes = layout.folders;
     this.clearFolders();
     this.buildFolders(layout.folders);
 
@@ -152,13 +226,18 @@ export class MapRenderer {
         previousKind?.type === "file" &&
         nextKind?.type === "file" &&
         previousKind.kind !== nextKind.kind;
+      const colorInputChanged =
+        previousKind?.type === "file" &&
+        nextKind?.type === "file" &&
+        ((this.colorMode === "size" && previousKind.size !== nextKind.size) ||
+          (this.colorMode === "age" && previousKind.modifiedAt !== nextKind.modifiedAt));
       const moved =
         !previous ||
         previous.x !== file.x ||
         previous.y !== file.y ||
         previous.width !== file.width ||
         previous.height !== file.height;
-      if (moved || kindChanged) {
+      if (moved || kindChanged || colorInputChanged) {
         changedFiles += 1;
         if (previous) affected.add(chunkKey(previous));
         affected.add(chunkKey(file));
@@ -203,6 +282,11 @@ export class MapRenderer {
   ): RendererUpdateResult {
     const width = camera.width;
     const height = camera.height;
+
+    this.lastCamera = camera;
+    this.lastProfile = profile;
+    this.lastVisibleFolders = visibleFolders;
+    this.lastVisibleFiles = visibleFiles;
 
     this.world.position.set(width / 2 - camera.x * zoom, height / 2 - camera.y * zoom);
     this.world.scale.set(zoom);
@@ -249,11 +333,56 @@ export class MapRenderer {
     this.hoverId = id;
   }
 
+  /**
+   * Switches the tile colour mode without recomputing the treemap layout.
+   * The dataset, selection and chunk bounds are preserved; only the affected
+   * file chunks (and the folder outlines) are repainted.
+   *
+   * `gitStatuses` is retained when omitted so a mode can be toggled without
+   * rebuilding the status map on every call.
+   */
+  setColorMode(mode: MapColorMode, gitStatuses?: ReadonlyMap<string, GitFileStatus>): void {
+    const previousStatuses = this.gitStatuses;
+    const nextStatuses = gitStatuses ?? previousStatuses;
+    const modeChanged = mode !== this.colorMode;
+    const statusesChanged = !sameGitStatuses(previousStatuses, nextStatuses);
+
+    this.colorMode = mode;
+    this.gitStatuses = nextStatuses;
+
+    if (!this.dataset) return;
+    if (!modeChanged && !(mode === "git" && statusesChanged)) return;
+
+    this.clearFolders();
+    this.buildFolders(this.folderBoxes);
+
+    if (mode === "git" && !modeChanged && statusesChanged) {
+      const changedIds = changedGitStatusIds(previousStatuses, nextStatuses);
+      for (const chunk of this.chunks) {
+        if (chunk.files.some((file) => changedIds.has(file.id))) {
+          this.drawChunkFiles(chunk.graphics, chunk.files);
+        }
+      }
+    } else {
+      for (const chunk of this.chunks) {
+        this.drawChunkFiles(chunk.graphics, chunk.files);
+      }
+    }
+
+    this.app.render();
+  }
+
+  getColorMode(): MapColorMode {
+    return this.colorMode;
+  }
+
   redrawOverlay(camera: Camera): void {
     this.drawOverlay(camera);
   }
 
   destroy(): void {
+    this.themeObserver?.disconnect();
+    this.themeObserver = null;
     this.clearScene();
     this.folderLabels.destroy();
     this.folderMeta.destroy();
@@ -279,6 +408,7 @@ export class MapRenderer {
     }
     this.folderDepthLayers.clear();
     this.folderLayer.removeChildren();
+    this.folderColors.clear();
   }
 
   private clearFiles(): void {
@@ -290,6 +420,7 @@ export class MapRenderer {
   private buildFolders(folders: readonly FolderBox[]): void {
     const graphicsByDepth = new Map<number, Graphics>();
     const containerByDepth = new Map<number, Container>();
+    const gitStatuses = this.colorMode === "git" ? this.computeFolderGitStatuses() : null;
 
     for (const folder of folders) {
       if (folder.isRoot || folder.depth === 0) continue;
@@ -305,23 +436,33 @@ export class MapRenderer {
         this.folderDepthLayers.set(folder.depth, container);
       }
 
-      const accent = folderAccent(folder.id);
+      const node = this.dataset?.byId.get(folder.id);
+      const accent = folderColor(
+        this.colorMode,
+        {
+          id: folder.id,
+          totalBytes: node?.type === "folder" ? node.stats.totalBytes : undefined,
+          modifiedAt: node?.type === "folder" ? node.modifiedAt : undefined,
+        },
+        gitStatuses?.get(folder.id),
+      );
+      this.folderColors.set(folder.id, accent);
       graphics.rect(folder.x, folder.y, folder.width, folder.height).fill({
         color: accent,
-        alpha: FOLDER_FILL_ALPHA,
+        alpha: this.palette.folderFillAlpha,
       });
       graphics.rect(folder.x, folder.y, folder.width, folder.height).stroke({
         width: 1.5,
         color: accent,
-        alpha: 0.3,
+        alpha: this.palette.folderOutlineAlpha,
       });
       if (folder.headerHeight > 0) {
         graphics
           .rect(folder.x, folder.y, folder.width, folder.headerHeight)
-          .fill({ color: accent, alpha: FOLDER_HEADER_ALPHA });
+          .fill({ color: accent, alpha: this.palette.folderHeaderAlpha });
         graphics
           .rect(folder.x, folder.y, folder.width, folder.headerHeight)
-          .stroke({ width: 1, color: accent, alpha: 0.35 });
+          .stroke({ width: 1, color: accent, alpha: this.palette.folderHeaderOutlineAlpha });
       }
     }
 
@@ -373,29 +514,18 @@ export class MapRenderer {
 
   private createChunk(key: string, chunkFiles: FileBox[]): RenderChunk {
     const graphics = new Graphics();
-    const byKind = new Map<FileKind, FileBox[]>();
     let minX = Number.POSITIVE_INFINITY;
     let minY = Number.POSITIVE_INFINITY;
     let maxX = Number.NEGATIVE_INFINITY;
     let maxY = Number.NEGATIVE_INFINITY;
 
     for (const file of chunkFiles) {
-      const kind = this.datasetFileKind(file.id);
-      const bucket = byKind.get(kind);
-      if (bucket) bucket.push(file);
-      else byKind.set(kind, [file]);
       minX = Math.min(minX, file.x);
       minY = Math.min(minY, file.y);
       maxX = Math.max(maxX, file.x + file.width);
       maxY = Math.max(maxY, file.y + file.height);
     }
-
-    for (const [kind, kindFiles] of byKind) {
-      for (const file of kindFiles) {
-        graphics.rect(file.x, file.y, file.width, file.height);
-      }
-      graphics.fill({ color: FILE_COLORS[kind], alpha: FILE_ALPHA });
-    }
+    this.drawChunkFiles(graphics, chunkFiles);
 
     const container = new Container();
     container.addChild(graphics);
@@ -405,6 +535,8 @@ export class MapRenderer {
     return {
       key,
       container,
+      graphics,
+      files: chunkFiles,
       bounds: {
         x: Number.isFinite(minX) ? minX : 0,
         y: Number.isFinite(minY) ? minY : 0,
@@ -415,9 +547,63 @@ export class MapRenderer {
     };
   }
 
-  private datasetFileKind(id: string): FileKind {
+  private drawChunkFiles(graphics: Graphics, files: readonly FileBox[]): void {
+    graphics.clear();
+    const byColor = new Map<number, FileBox[]>();
+
+    for (const file of files) {
+      const color = this.colorForFile(file.id);
+      const bucket = byColor.get(color);
+      if (bucket) bucket.push(file);
+      else byColor.set(color, [file]);
+    }
+
+    for (const [color, colorFiles] of byColor) {
+      for (const file of colorFiles) {
+        graphics.rect(file.x, file.y, file.width, file.height);
+      }
+      graphics.fill({ color, alpha: this.palette.fileAlpha });
+    }
+  }
+
+  private colorForFile(id: string): number {
     const node = this.dataset?.byId.get(id);
-    return node && node.type === "file" ? node.kind : "other";
+    if (!node || node.type !== "file") return FILE_COLORS.other;
+    return fileColor(this.colorMode, node, this.gitStatuses.get(id));
+  }
+
+  private computeFolderGitStatuses(): ReadonlyMap<string, GitFileStatus> | null {
+    const dataset = this.dataset;
+    if (!dataset || this.gitStatuses.size === 0) return null;
+
+    const memo = new Map<string, GitFileStatus | undefined>();
+    const resolve = (id: string): GitFileStatus | undefined => {
+      if (memo.has(id)) return memo.get(id);
+      const node = dataset.byId.get(id);
+      if (!node || node.type !== "folder") {
+        memo.set(id, undefined);
+        return undefined;
+      }
+      const statuses: GitFileStatus[] = [];
+      for (const fileId of node.childFileIds) {
+        const status = this.gitStatuses.get(fileId);
+        if (status) statuses.push(status);
+      }
+      for (const childId of node.childFolderIds) {
+        const status = resolve(childId);
+        if (status) statuses.push(status);
+      }
+      const status = worstGitStatus(statuses);
+      memo.set(id, status);
+      return status;
+    };
+
+    const result = new Map<string, GitFileStatus>();
+    for (const folder of dataset.folders) {
+      const status = resolve(folder.id);
+      if (status) result.set(folder.id, status);
+    }
+    return result;
   }
 
   private updateLabels(
@@ -568,18 +754,23 @@ export class MapRenderer {
       if (!this.isOnScreen(screen, camera)) continue;
       if (screen.width < 2 || screen.height < 2) continue;
 
-      const accent = folderAccent(folder.id);
+      const accent = this.folderColors.get(folder.id) ?? folderAccent(folder.id);
       const depthScale = folder.depth <= 1 ? 1 : folder.depth === 2 ? 0.82 : 0.64;
       if (far) {
         graphics.rect(screen.x, screen.y, screen.width, screen.height).fill({
           color: accent,
-          alpha: 0.06 * depthScale,
+          alpha: this.palette.folderScreenFillAlpha * depthScale,
         });
       }
       graphics.rect(screen.x + 0.5, screen.y + 0.5, screen.width - 1, screen.height - 1).stroke({
         width: 1,
         color: accent,
-        alpha: (far ? 0.6 : profile.level === "mid" ? 0.3 : 0.2) * depthScale,
+        alpha:
+          (far
+            ? this.palette.folderScreenStrokeFar
+            : profile.level === "mid"
+              ? this.palette.folderScreenStrokeMid
+              : this.palette.folderScreenStrokeNear) * depthScale,
       });
     }
   }
@@ -595,7 +786,7 @@ export class MapRenderer {
         if (this.isOnScreen(screen, camera)) {
           graphics.roundRect(screen.x, screen.y, screen.width, screen.height, 3).stroke({
             width: 1,
-            color: 0x9fb4cf,
+            color: this.palette.hoverOutline,
             alpha: 0.65,
           });
         }
@@ -609,10 +800,10 @@ export class MapRenderer {
         if (this.isOnScreen(screen, camera)) {
           graphics
             .roundRect(screen.x - 2, screen.y - 2, screen.width + 4, screen.height + 4, 4)
-            .stroke({ width: 1.5, color: ACCENT, alpha: 0.95 });
+            .stroke({ width: 1.5, color: this.palette.accent, alpha: 0.95 });
           graphics
             .roundRect(screen.x - 4, screen.y - 4, screen.width + 8, screen.height + 8, 5)
-            .stroke({ width: 1, color: 0x111823, alpha: 0.8 });
+            .stroke({ width: 1, color: this.palette.selectionHalo, alpha: 0.8 });
         }
       }
     }
@@ -647,6 +838,38 @@ function folderMetaLabel(folder: FolderNode): string {
   );
 }
 
+/** Resolved theme published by `applyTheme` on `<html data-theme>`. */
+function readDocumentTheme(): ResolvedTheme {
+  if (typeof document === "undefined") return "dark";
+  return document.documentElement.dataset.theme === "light" ? "light" : "dark";
+}
+
 function chunkKey(file: FileBox): string {
   return Math.floor(file.x / CHUNK_SIZE) + ":" + Math.floor(file.y / CHUNK_SIZE);
+}
+
+function sameGitStatuses(
+  left: ReadonlyMap<string, GitFileStatus>,
+  right: ReadonlyMap<string, GitFileStatus>,
+): boolean {
+  if (left === right) return true;
+  if (left.size !== right.size) return false;
+  for (const [id, status] of left) {
+    if (right.get(id) !== status) return false;
+  }
+  return true;
+}
+
+function changedGitStatusIds(
+  previous: ReadonlyMap<string, GitFileStatus>,
+  next: ReadonlyMap<string, GitFileStatus>,
+): ReadonlySet<string> {
+  const changed = new Set<string>();
+  for (const [id, status] of previous) {
+    if (next.get(id) !== status) changed.add(id);
+  }
+  for (const [id, status] of next) {
+    if (previous.get(id) !== status) changed.add(id);
+  }
+  return changed;
 }

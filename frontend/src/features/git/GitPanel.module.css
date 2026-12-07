@@ -1,0 +1,218 @@
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 11px;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 9px;
+  font-weight: 650;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted-2);
+}
+
+.head button,
+.diffHead button {
+  padding: 3px 7px;
+  font-size: 9px;
+  color: var(--accent);
+  background: var(--surface-3);
+  border: 1px solid var(--border-strong);
+  border-radius: 3px;
+}
+
+.head button:hover,
+.diffHead button:hover {
+  color: var(--text);
+  background: var(--surface-hover);
+}
+
+.repo {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+
+.repo strong {
+  overflow: hidden;
+  max-width: 52%;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hash {
+  font-family: var(--mono);
+  font-size: 9px;
+  color: var(--muted-2);
+}
+
+.ahead {
+  color: var(--positive);
+  font-size: 9px;
+}
+
+.behind {
+  color: var(--git-modified);
+  font-size: 9px;
+}
+
+.dirty {
+  margin-left: auto;
+  color: var(--git-modified);
+  font-size: 9px;
+}
+
+.clean {
+  margin-left: auto;
+  color: var(--git-clean);
+  font-size: 9px;
+}
+
+.subhead {
+  display: flex;
+  justify-content: space-between;
+  font-size: 9px;
+  color: var(--faint);
+}
+
+.files {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-height: 230px;
+  overflow-y: auto;
+}
+
+.file {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 3px 4px;
+  text-align: left;
+  border-radius: 3px;
+}
+
+.file:hover,
+.selected {
+  background: var(--surface-hover);
+}
+
+.dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 2px;
+}
+
+.path {
+  overflow: hidden;
+  flex: 1;
+  font-family: var(--mono);
+  font-size: 9px;
+  color: var(--text-tertiary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.status {
+  flex: 0 0 auto;
+  font-size: 8.5px;
+  color: var(--muted-2);
+}
+
+.state,
+.error {
+  margin: 0;
+  font-size: 9.5px;
+  color: var(--muted-2);
+}
+
+.error {
+  color: var(--danger-text);
+}
+
+.diff {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 5px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.diffHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: var(--mono);
+  font-size: 9px;
+  color: var(--accent);
+}
+
+.diffHead span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.diffLabel {
+  display: block;
+  margin-bottom: 2px;
+  font-size: 8.5px;
+  color: var(--muted-2);
+}
+
+.diffText {
+  max-height: 220px;
+  margin: 0;
+  overflow: auto;
+  padding: 5px;
+  font-family: var(--mono);
+  font-size: 9px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+  background: var(--surface-code);
+  border: 1px solid var(--border-soft);
+  border-radius: 3px;
+  white-space: pre;
+}
+
+.commits {
+  font-size: 9px;
+  color: var(--muted-2);
+}
+
+.commits summary {
+  cursor: pointer;
+}
+
+.commit {
+  display: flex;
+  gap: 5px;
+  padding: 2px 0;
+  font-size: 9px;
+}
+
+.subject {
+  overflow: hidden;
+  flex: 1;
+  color: var(--text-tertiary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.author {
+  flex: 0 0 auto;
+  color: var(--faint);
+}

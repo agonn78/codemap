@@ -18,6 +18,8 @@ export interface PaletteAction {
 export interface CommandPaletteProps {
   readonly open: boolean;
   readonly dataset: CodeMapDataset | null;
+  readonly favoriteNodes?: readonly SearchResult[];
+  readonly recentNodes?: readonly SearchResult[];
   readonly actions: readonly PaletteAction[];
   readonly onOpenNode: (id: string) => void;
   readonly onClose: () => void;
@@ -48,6 +50,27 @@ export function CommandPalette(props: CommandPaletteProps): ReactNode {
 
   const items = useMemo<PaletteItem[]>(() => {
     const term = deferred.trim().toLowerCase();
+    const favoriteItems =
+      !term && props.favoriteNodes
+        ? props.favoriteNodes.map<PaletteItem>((node) => ({
+            kind: "node",
+            id: "node:" + node.id,
+            node,
+          }))
+        : [];
+    const favoriteIds = new Set(
+      (props.favoriteNodes ?? []).map((node) => node.id),
+    );
+    const recent =
+      !term && props.recentNodes
+        ? props.recentNodes
+            .filter((node) => !favoriteIds.has(node.id))
+            .map<PaletteItem>((node) => ({
+              kind: "node",
+              id: "node:" + node.id,
+              node,
+            }))
+        : [];
     const actions = props.actions
       .filter((action) => {
         if (!term) return true;
@@ -66,8 +89,14 @@ export function CommandPalette(props: CommandPaletteProps): ReactNode {
             .map<PaletteItem>((node) => ({ kind: "node", id: "node:" + node.id, node }))
         : [];
 
-    return [...actions, ...files];
-  }, [deferred, props.actions, props.dataset]);
+    return [...favoriteItems, ...recent, ...actions, ...files];
+  }, [
+    deferred,
+    props.actions,
+    props.dataset,
+    props.favoriteNodes,
+    props.recentNodes,
+  ]);
 
   useEffect(() => {
     if (activeIndex >= items.length) setActiveIndex(Math.max(0, items.length - 1));

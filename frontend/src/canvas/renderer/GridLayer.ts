@@ -1,6 +1,6 @@
 import { Graphics } from "pixi.js";
 import type { Camera } from "../camera/Camera";
-import { GRID_MAJOR, GRID_MINOR } from "./theme";
+import { DARK_CANVAS_PALETTE, type CanvasPalette } from "./theme";
 
 const TARGET_SPACING_PX = 64;
 
@@ -15,6 +15,11 @@ function niceStep(worldSpacing: number): number {
 /** Adaptive, screen-space grid drawn from the camera projection. */
 export class GridLayer {
   readonly graphics = new Graphics();
+  private palette: CanvasPalette = DARK_CANVAS_PALETTE;
+
+  setPalette(palette: CanvasPalette): void {
+    this.palette = palette;
+  }
 
   draw(camera: Camera): void {
     const graphics = this.graphics;
@@ -37,9 +42,9 @@ export class GridLayer {
       const major = index % majorEvery === 0;
       graphics.moveTo(screenX, 0).lineTo(screenX, camera.height);
       graphics.stroke({
-        width: major ? 1 : 1,
-        color: major ? GRID_MAJOR : GRID_MINOR,
-        alpha: major ? 0.55 : 0.32,
+        width: 1,
+        color: major ? this.palette.gridMajor : this.palette.gridMinor,
+        alpha: major ? this.palette.gridMajorAlpha : this.palette.gridMinorAlpha,
       });
     }
 
@@ -49,8 +54,8 @@ export class GridLayer {
       graphics.moveTo(0, screenY).lineTo(camera.width, screenY);
       graphics.stroke({
         width: 1,
-        color: major ? GRID_MAJOR : GRID_MINOR,
-        alpha: major ? 0.55 : 0.32,
+        color: major ? this.palette.gridMajor : this.palette.gridMinor,
+        alpha: major ? this.palette.gridMajorAlpha : this.palette.gridMinorAlpha,
       });
     }
   }

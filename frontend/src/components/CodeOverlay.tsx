@@ -1,10 +1,13 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { CodeMapDataset, MapSelection } from "../types";
 import type { MapEngine } from "../canvas/engine/MapEngine";
 import {
   CodeOverlayController,
   selectionId,
 } from "../canvas/code/codeOverlayController";
+import type { ReadingWindowSummary } from "../canvas/code/readingWindowManager";
+import { CompareDialog } from "./CompareDialog";
+import { ReadingDock } from "./ReadingDock";
 import styles from "./CodeOverlay.module.css";
 import "./codeTheme.css";
 
@@ -15,6 +18,8 @@ export interface CodeOverlayProps {
   readonly activatedId: string | null;
   readonly readingLine: number | null;
   readonly panelOpen: boolean;
+  readonly readingScrimOpacity: number;
+  readonly multiWindow: boolean;
   readonly onCloseReading: () => void;
 }
 
@@ -25,6 +30,9 @@ export interface CodeOverlayProps {
 export function CodeOverlay(props: CodeOverlayProps): ReactNode {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const controllerRef = useRef<CodeOverlayController | null>(null);
+  const [windows, setWindows] = useState<readonly ReadingWindowSummary[]>([]);
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [compareAnchor, setCompareAnchor] = useState<string | null>(null);
   const dataset = props.dataset;
   const identity = dataset
     ? [dataset.source ?? "", dataset.projectId ?? "", dataset.rootId, dataset.seed ?? ""].join("|")
@@ -40,7 +48,14 @@ export function CodeOverlay(props: CodeOverlayProps): ReactNode {
       dataset,
       selectedId: selectionId(props.selection),
       activatedId: props.activatedId,
+      readingScrimOpacity: props.readingScrimOpacity,
       onCloseReading: props.onCloseReading,
+      onWindowsChange: setWindows,
+      multiWindow: props.multiWindow,
+      onCompare: (fileId) => {
+        setCompareAnchor(fileId);
+        setCompareOpen(true);
+      },
     });
     controllerRef.current = controller;
     controller.start();
@@ -51,6 +66,8 @@ export function CodeOverlay(props: CodeOverlayProps): ReactNode {
     return () => {
       controller.destroy();
       controllerRef.current = null;
+      setWindows([]);
+      setCompareOpen(false);
       if (import.meta.env.DEV) {
         delete (window as Window & { __codemapOverlay?: CodeOverlayController })
           .__codemapOverlay;
@@ -65,6 +82,14 @@ export function CodeOverlay(props: CodeOverlayProps): ReactNode {
   useEffect(() => {
     controllerRef.current?.setSelected(selectionId(props.selection));
   }, [props.selection]);
+
+  useEffect(() => {
+    controllerRef.current?.setReadingScrim(props.readingScrimOpacity);
+  }, [props.readingScrimOpacity]);
+
+  useEffect(() => {
+    controllerRef.current?.setMultiWindow(props.multiWindow);
+  }, [props.multiWindow]);
 
   useEffect(() => {
     const inset =
@@ -83,10 +108,32 @@ export function CodeOverlay(props: CodeOverlayProps): ReactNode {
   }, [props.readingLine, props.selection]);
 
   return (
-    <div
-      ref={rootRef}
-      className={styles.root}
-      data-testid="code-overlay"
-    />
+    <>
+      <div
+        ref={rootRef}
+        className={styles.root}
+        data-testid="code-overlay"
+      />
+      {props.multiWindow ? (
+        <ReadingDock
+          windows={windows}
+          onFocus={(id) => controllerRef.current?.focusWindow(id)}
+          onClose={(id) => controllerRef.current?.closeWindow(id)}
+          onTile={() => controllerRef.current?.tileWindows()}
+          onResetLayout={() => controllerRef.current?.resetWindowLayout()}
+          onCompare={() => {
+            setCompareAnchor(windows.find((window) => window.active)?.id ?? null);
+            setCompareOpen(true);
+          }}
+        />
+      ) : null}
+      <CompareDialog
+        open={compareOpen}
+        windows={windows}
+        initialLeftId={compareAnchor}
+        dataset={props.dataset}
+        onClose={() => setCompareOpen(false)}
+      />
+    </>
   );
 }

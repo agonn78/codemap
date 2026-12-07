@@ -10,7 +10,14 @@
     "preview": "vite preview",
     "typecheck": "tsc -b --pretty false",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "typecheck:e2e": "tsc --noEmit --strict --noUncheckedIndexedAccess --module ESNext --moduleResolution bundler --target ES2023 --lib ES2023,DOM --types node --skipLibCheck playwright.config.ts e2e/support/a11y.ts e2e/support/fixtures.ts e2e/support/ui.ts e2e/app.spec.ts e2e/a11y.spec.ts e2e/visual.spec.ts",
+    "test:e2e:build": "npm run build && node e2e/support/build-backend.mjs",
+    "test:e2e": "npm run test:e2e:build && playwright test",
+    "test:e2e:chromium": "npm run test:e2e:build && playwright test --project=chromium",
+    "test:e2e:smoke": "npm run test:e2e:build && playwright test --project=chromium --grep-invert @visual",
+    "test:e2e:ci": "npm run test:e2e:build && playwright test --grep-invert @visual",
+    "test:e2e:update": "npm run test:e2e:build && playwright test --update-snapshots"
   },
   "dependencies": {
     "@codemirror/lang-css": "^6.3.1",
@@ -23,6 +30,7 @@
     "@codemirror/lang-sql": "^6.10.0",
     "@codemirror/language": "^6.13.1",
     "@codemirror/legacy-modes": "^6.5.5",
+    "@codemirror/merge": "^6.13.0",
     "@codemirror/search": "^6.7.3",
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.44.2",
@@ -31,6 +39,8 @@
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.13.0",
+    "@playwright/test": "^1.65.2",
     "@types/node": "^24.10.0",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",

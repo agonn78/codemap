@@ -41,8 +41,13 @@ build_date="${BUILD_DATE:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
   printf '**Commit source :** `%s`  \n' "$short"
   printf '**Date de compilation :** %s\n\n' "$build_date"
   printf '## Changements\n\n'
-  git log "$range" --no-merges --max-count=200 --pretty=format:'- %s (`%h`)'
-  printf '\n\n'
+  if [ -f "docs/releases/$tag.md" ]; then
+    cat "docs/releases/$tag.md"
+    printf '\n'
+  else
+    git log "$range" --no-merges --max-count=200 --pretty=format:'- %s (`%h`)'
+    printf '\n\n'
+  fi
   printf '## Plateformes publiées\n\n'
   printf '| Plateforme | Archive |\n| --- | --- |\n'
   printf '| Windows AMD64 | `codemap-windows-amd64.zip` |\n'

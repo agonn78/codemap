@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   intersectsViewport,
   planCodeSurface,
+  readingRectForSize,
+  readingRectForTile,
   selectCodeTiles,
   worldToScreenBox,
   type ViewportCamera,
@@ -59,6 +61,42 @@ describe("code LOD", () => {
     const short = planCodeSurface(400, 160);
     const tall = planCodeSurface(400, 420);
     expect(short?.maxLines ?? 0).toBeLessThan(tall?.maxLines ?? 0);
+  });
+
+  it("fills the selected tile with a small inset", () => {
+    const rect = readingRectForTile(
+      { id: "f", x: 50, y: 40, width: 900, height: 700 },
+      { width: 1000, height: 800 },
+      false,
+    );
+    expect(rect).toEqual({ x: 52, y: 42, width: 896, height: 696 });
+  });
+
+  it("clips the reading card to the visible workspace", () => {
+    const rect = readingRectForTile(
+      { id: "f", x: -100, y: -50, width: 1400, height: 1000 },
+      { width: 1000, height: 800 },
+      false,
+    );
+    expect(rect).toEqual({ x: 2, y: 2, width: 996, height: 796 });
+  });
+
+  it("centers a remembered size on the selected tile", () => {
+    const rect = readingRectForSize(
+      { id: "f", x: 100, y: 100, width: 700, height: 500 },
+      { width: 1000, height: 800 },
+      { width: 400, height: 300 },
+    );
+    expect(rect).toEqual({ x: 250, y: 200, width: 400, height: 300 });
+  });
+
+  it("uses almost the whole workspace when expanded", () => {
+    const rect = readingRectForTile(
+      { id: "f", x: 50, y: 40, width: 300, height: 200 },
+      { width: 1000, height: 800 },
+      true,
+    );
+    expect(rect).toEqual({ x: 8, y: 8, width: 984, height: 784 });
   });
 
   it("projects world boxes through the camera", () => {

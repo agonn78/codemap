@@ -20,13 +20,16 @@ les rectangles de la carte**, avec une surface de lecture CodeMirror intégrée.
 - **Fichiers volumineux** : lecture par blocs de 256 Kio, aperçu plafonné à 4 Mio avec bouton **Charger la suite**.
 - **Recherche** : par nom et chemin, ou dans le contenu indexé (tokens, phrase, regex), extraits et navigation à la ligne.
 - **Intelligence de code** : symboles et imports par fichier, recherche de symboles, mini-graphe de dépendances ; AST Go exact, analyse lexicale déclarée pour les autres langages.
+- **Git Intelligence** : branche/HEAD, ahead/behind, fichiers modifiés/ajoutés/supprimés/non suivis, commits récents et diff index/travail dans le panneau. La carte peut être colorée par état Git.
+- **Couleurs et légende** : modes langage, taille, âge et Git, légende interactive (`L`).
+- **Notes et favoris** : épingler un fichier/dossier, notes locales par élément et fichiers récents dans la palette `⌘K`.
 - **Très grandes cartes** : 100 000 à 500 000 fichiers, layout incrémental stable, calcul en Web Worker, rendu différentiel.
-- **Code dans la carte** : snippets colorés par langage dès que la tuile est lisible, numéros de ligne au zoom, et **micro-aperçus** (1 à 4 lignes à 5–6 px) sur les tuiles trop petites pour un snippet normal. Surface de lecture CodeMirror avec défilement vertical/horizontal, recherche dans le fichier et agrandissement. Un double-clic ouvre la lecture ; fermer la carte conserve la sélection.
+- **Code dans la carte** : snippets colorés par langage dès que la tuile est lisible, numéros de ligne au zoom, et **micro-aperçus** (1 à 4 lignes à 5–6 px) sur les tuiles trop petites pour un snippet normal. Fenêtres de lecture indépendantes (4 visibles, 8 ouvertes) avec défilement, recherche dans le fichier, redimensionnement par les quatre coins, déplacement par l'en-tête, minimisation dans un dock, restauration, disposition côte à côte, **comparaison ligne à ligne** (MergeView, ajouts/suppressions surlignés), persistance de session, taille mémorisée, bouton « Ajuster à la tuile », double-clic de l'en-tête pour réinitialiser, voile arrière réglable et agrandissement. Un double-clic ouvre la lecture ; fermer la carte conserve la sélection.
 - **Navigation** : fil d'Ariane cliquable, historique précédent/suivant (Alt+←/→ ou ⌘[ / ⌘]), déplacement clavier (flèches ou WASD/ZQSD, Maj pour accélérer), zoom clavier (+/− ou Page↑/↓), accueil, restauration de caméra par projet.
 - **macOS et trackpad** : deux doigts déplacent la carte, le pincement zoome ; comportement réglable, gestes Safari pris en charge. Mini-carte utilisable au clavier.
-- **Raccourcis et découverte** : ⌘F recherche, ⌘G résultat suivant, ⌘K palette de commandes, `?` affiche l'aide des raccourcis, Entrée lit le fichier sélectionné.
+- **Raccourcis et découverte** : ⌘F recherche, ⌘G résultat suivant, ⌘K palette de commandes avec favoris et fichiers récents, `?` affiche l'aide des raccourcis, Entrée lit le fichier sélectionné. Les fichiers et dossiers peuvent être épinglés depuis le panneau.
 - **Application installable** : manifeste PWA et service worker ; ajout au Dock macOS depuis Safari ou Chrome.
-- **Confort** : panneau de diagnostics replié, dépendances résolues cliquables, chemin copiable, « Révéler dans le Finder », compteurs de symboles/imports plafonnés, vitesses de zoom et de déplacement réglables (25–400 %), persistées, réinitialisables. Le **HUD de zoom** et la **mini-carte** se masquent avec les boutons dédiés ou `H` / `M`, et leur visibilité est persistée.
+- **Confort** : **Configuration** avec profils Tout activer / Mode épuré et 14 interrupteurs (Git, intelligence, dock, favoris, notes, légende, mini-carte, HUD, diagnostics, métadonnées…), thème **Sombre / Clair / Système** (persisté), panneau de diagnostics replié, dépendances résolues cliquables, chemin copiable, « Révéler dans le Finder », compteurs de symboles/imports plafonnés, vitesses de zoom et de déplacement réglables (25–400 %), persistées, réinitialisables. Le **HUD de zoom** et la **mini-carte** se masquent avec les boutons dédiés ou `H` / `M`, et leur visibilité est persistée.
 - **Temps réel** : fsnotify ; une modification de fichier met à jour les métadonnées sans reconstruire la carte, une création/suppression déclenche une réconciliation ciblée et un rafraîchissement de l'arbre.
 - **Persistance SQLite** : dernier projet, projets récents, exclusions, caméra, zoom, panneau.
 - **Distribution unique** : frontend compilé embarqué dans le binaire Go via embed.FS ; un seul exécutable local, loopback uniquement.
@@ -156,6 +159,9 @@ Les motifs personnalisés s'ajoutent aux règles par défaut, un par ligne, depu
 | GET | /api/v1/files/{id} | métadonnées d'un fichier |
 | GET | /api/v1/files/{id}/content | contenu, encodage, binaires, troncature |
 | POST | /api/v1/files/{id}/reveal | révéler le fichier dans le Finder / l'Explorateur |
+| GET | /api/v1/git/status | branche, HEAD, ahead/behind et fichiers modifiés |
+| GET | /api/v1/git/file?path= | diff index/travail borné d'un fichier |
+| GET | /api/v1/git/commits?limit= | commits récents |
 | GET | /api/v1/search | recherche nom/chemin + extension |
 | POST | /api/v1/refresh | réconciliation complète |
 | PUT | /api/v1/projects/{id}/exclusions | exclusions personnalisées |
@@ -179,6 +185,21 @@ go test ./...
 ~~~
 
 La suite couvre le scan, les exclusions, les identifiants stables, les traversées, les liens symboliques, les fichiers supprimés/modifiés/binaires/volumineux, le contenu progressif, la recherche, le watcher fsnotify, la persistance SQLite, l'API v1, les jetons et l'interface embarquée.
+
+Tests bout en bout Playwright (Chromium + WebKit), audit axe et captures de
+régression visuelle :
+
+~~~bash
+cd frontend
+npx playwright install chromium webkit
+npm run test:e2e            # toute la suite
+npm run test:e2e:chromium   # Chromium seul, plus rapide
+~~~
+
+Les serveurs de test utilisent les ports 8091/8092 et un répertoire de données
+temporaire ; le port 8080 reste réservé au développement. Détails, limites
+WebKit/Safari, CI optionnelle et vérifications VoiceOver :
+[docs/TESTING.md](docs/TESTING.md).
 
 ## Performances
 
@@ -222,6 +243,7 @@ Détails, limites et méthodologie : [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 - [Sécurité](docs/SECURITY.md)
 - [Roadmap](docs/ROADMAP.md)
 - [Performances](docs/PERFORMANCE.md)
+- [Tests E2E, axe et accessibilité](docs/TESTING.md)
 - [Licences tierces](docs/THIRD_PARTY_NOTICES.md)
 
 ## Licence

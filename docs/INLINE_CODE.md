@@ -56,6 +56,10 @@ un petit écran affiche moins de fichiers au même zoom. Seuils actuels
 | fichier sélectionné et ≥ 460 × 300 px | `read` | CodeMirror, lecture complète |
 | double-clic (activation explicite) | `read` | Carte agrandie, même si la tuile est petite |
 
+En mode normal, la carte de lecture remplit la **tuile bleue sélectionnée** avec
+2 px de marge et se limite à la partie visible de l'écran. Le mode agrandi
+remplit l'espace de travail disponible (8 px de marge).
+
 À la vue éloignée, les fichiers ne sont même pas rendus par le moteur PixiJS
 (`showFiles: false` sous zoom 0,22) : aucune surface DOM n'existe. Le rendu
 intermédiaire affiche les premières lignes colorées ; la vue rapprochée ajoute
@@ -84,7 +88,20 @@ les numéros de ligne ; la sélection ou le double-clic ouvre la lecture.
 | Cache de surlignage | 200 entrées (fichier + nombre de lignes) |
 | Rendu de nouveaux contenus | budget de 3 surfaces par frame |
 | Requêtes batch | 24 identifiants par appel (serveur : 40 max) |
-| Redimensionnement du panneau | surface de lecture repositionnée avec marge |
+| Redimensionnement du panneau | surface de lecture repositionnée dans la tuile visible |
+| Poignées de redimensionnement | quatre coins, taille minimale 280 × 200 px, limitée à la zone visible |
+| En-tête de la lecture | glisser pour déplacer la carte dans la zone visible |
+| Double-clic sur l'en-tête | réinitialiser taille et position, revenir à la tuile |
+| Bouton « Ajuster à la tuile » | oublier la taille mémorisée et remplir la tuile |
+| Taille mémorisée | largeur/hauteur conservées pour les prochaines lectures |
+| Voile de lecture | opacité réglable dans les préférences (0–80 %) |
+| Favoris | épingler un fichier/dossier ; visible dans la palette ⌘K |
+| Notes locales | note libre par fichier/dossier, stockée hors projet |
+| Fenêtres de lecture | 4 visibles / 8 ouvertes, dock de réduction, restauration, côte à côte |
+| Session de lecture | fichiers ouverts, géométrie et état réduit restaurés par projet |
+| Comparaison | diff ligne à ligne MergeView entre deux fenêtres, ajouts/suppressions surlignés, 512 Kio par fichier |
+| Configuration | 14 interrupteurs de fonctionnalités + profils Tout activer / Mode épuré, persistés dans `ui.features` |
+| Voile de lecture | fond semi-transparent derrière la carte, sans bloquer la carte |
 
 Quand le budget est épuisé, les tuiles affichent un en-tête et un corps vide ;
 une frame suivante (rAF) complète le rendu. Le survol de la carte n'entre jamais

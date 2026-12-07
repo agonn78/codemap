@@ -21,7 +21,7 @@
   flex: 1;
   min-width: 0;
   overflow: hidden;
-  background: #0b0e13;
+  background: var(--canvas);
 }
 
 .mapBadge {
@@ -35,9 +35,9 @@
   padding: 5px 8px;
   font-family: var(--mono);
   font-size: 9.5px;
-  color: #77879b;
-  background: rgba(11, 15, 21, 0.78);
-  border: 1px solid #19232f;
+  color: var(--muted);
+  background: var(--map-badge-bg);
+  border: 1px solid var(--border);
   border-radius: 4px;
   backdrop-filter: blur(6px);
   pointer-events: none;
@@ -58,14 +58,14 @@
 }
 
 .badgeDotReal {
-  background: #5fb7a8;
+  background: var(--success);
 }
 
 .badgeProject {
   margin-left: 2px;
   padding-left: 6px;
-  border-left: 1px solid #233040;
-  color: #5f7c78;
+  border-left: 1px solid var(--border-hover);
+  color: var(--success-muted);
 }
 
 .scanOverlay {
@@ -84,8 +84,8 @@
   min-width: 300px;
   max-width: 470px;
   padding: 13px 15px;
-  background: rgba(11, 16, 23, 0.94);
-  border: 1px solid #223143;
+  background: var(--scan-bg);
+  border: 1px solid var(--border-hover);
   border-radius: 7px;
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.4);
   backdrop-filter: blur(8px);
@@ -95,7 +95,7 @@
   width: 17px;
   height: 17px;
   flex: 0 0 auto;
-  border: 2px solid #24364c;
+  border: 2px solid var(--border-hover);
   border-top-color: var(--accent);
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
@@ -112,26 +112,26 @@
 .scanText strong {
   font-size: 11px;
   font-weight: 550;
-  color: #cdd9e8;
+  color: var(--text);
 }
 
 .scanText span {
   font-size: 9.5px;
-  color: #6c7c91;
+  color: var(--muted);
 }
 
 .progressTrack {
   flex: 0 0 94px;
   height: 3px;
   overflow: hidden;
-  background: #1a2634;
+  background: var(--border);
   border-radius: 2px;
 }
 
 .progressTrack span {
   display: block;
   height: 100%;
-  background: #6f9ed8;
+  background: var(--accent);
   transition: width 160ms ease;
 }
 
@@ -146,9 +146,9 @@
   gap: 14px;
   max-width: min(560px, 90%);
   padding: 10px 12px;
-  color: #e1b0b0;
-  background: rgba(28, 15, 17, 0.96);
-  border: 1px solid #4a2a2a;
+  color: var(--danger-text);
+  background: var(--danger-bg-translucent);
+  border: 1px solid var(--danger-border);
   border-radius: 5px;
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.4);
 }
@@ -157,22 +157,22 @@
   display: block;
   margin-bottom: 2px;
   font-size: 10.5px;
-  color: #f0c0c0;
+  color: var(--danger-strong);
 }
 
 .errorToast span {
   display: block;
   font-size: 10px;
   line-height: 1.45;
-  color: #c08f92;
+  color: var(--danger-muted);
 }
 
 .errorToast button {
   flex: 0 0 auto;
   padding: 2px 6px;
   font-size: 9px;
-  color: #b98d90;
-  border: 1px solid #4a2a2a;
+  color: var(--danger-muted);
+  border: 1px solid var(--danger-border);
   border-radius: 3px;
 }
 
@@ -183,12 +183,12 @@
 }
 /* Safari composites backdrop-filter over WebGL expensively. */
 :global(html[data-browser="safari"]) .mapBadge {
-  background: #0b0f15;
+  background: var(--canvas);
   backdrop-filter: none;
 }
 
 :global(html[data-browser="safari"]) .scanCard {
-  background: #0b1017;
+  background: var(--surface-inset);
   backdrop-filter: none;
 }
 .overlayRestore {
@@ -202,19 +202,53 @@
   padding: 7px 9px;
   font-family: var(--mono);
   font-size: 9.5px;
-  color: #93a2b6;
-  background: #0c1117;
-  border: 1px solid #1e2937;
+  color: var(--muted);
+  background: var(--surface-floating);
+  border: 1px solid var(--border-input);
   border-radius: 5px;
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.3);
 }
 
 .overlayRestore:hover {
   color: var(--text);
-  background: #131b25;
+  background: var(--surface-hover);
 }
 
 .overlayRestoreRight {
   left: auto;
   right: 14px;
+}
+.legendDock {
+  position: absolute;
+  z-index: 7;
+  top: 48px;
+  right: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  pointer-events: auto;
+}
+
+.legendToggle {
+  padding: 5px 9px;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  color: var(--muted);
+  background: var(--surface-floating);
+  border: 1px solid var(--border-input);
+  border-radius: 5px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+}
+
+.legendToggle:hover {
+  color: var(--text);
+  background: var(--surface-hover);
+}
+
+@media (max-width: 620px) {
+  .legendDock {
+    top: 44px;
+    right: 8px;
+  }
 }

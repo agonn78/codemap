@@ -17,7 +17,7 @@
 
 .item:hover,
 .active {
-  background: #17212d;
+  background: var(--surface-hover);
 }
 
 .icon {
@@ -26,13 +26,13 @@
   width: 20px;
   height: 20px;
   flex: 0 0 auto;
-  color: #8fa9c8;
+  color: var(--accent);
 }
 
 .command {
   font-family: var(--mono);
   font-size: 12px;
-  color: #8ab4ff;
+  color: var(--accent);
 }
 
 .text {
@@ -46,7 +46,7 @@
 .name {
   overflow: hidden;
   font-size: 11.5px;
-  color: #d2deec;
+  color: var(--text);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -55,7 +55,7 @@
   overflow: hidden;
   font-family: var(--mono);
   font-size: 9px;
-  color: #6f7e92;
+  color: var(--muted-2);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -64,12 +64,12 @@
   flex: 0 0 auto;
   font-family: var(--mono);
   font-size: 9px;
-  color: #59677a;
+  color: var(--faint);
 }
 
 .empty {
   padding: 18px 8px;
   font-size: 11px;
-  color: #6f7e92;
+  color: var(--muted-2);
   text-align: center;
 }

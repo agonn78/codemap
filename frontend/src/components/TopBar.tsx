@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { SearchResult, SearchState } from "../features/search/useSearch";
-import { FolderIcon, GridIcon, PanelIcon, TargetIcon } from "./icons";
+import { FolderIcon, GridIcon, PanelIcon, SlidersIcon, TargetIcon } from "./icons";
 import { plural } from "../utils/format";
 import { SearchBar } from "./SearchBar";
 import styles from "./TopBar.module.css";
@@ -12,9 +12,11 @@ export interface TopBarProps {
   readonly folderCount: number;
   readonly mode: "demo" | "project";
   readonly panelOpen: boolean;
+  readonly showSearch: boolean;
   readonly busy: boolean;
   readonly search: SearchState;
   readonly onTogglePanel: () => void;
+  readonly onOpenSettings: () => void;
   readonly onRecenter: () => void;
   readonly onLoadDemo: () => void;
   readonly onOpenProject: () => void;
@@ -56,7 +58,11 @@ export function TopBar(props: TopBarProps): ReactNode {
         <span className={styles.modeTag}>{props.mode === "project" ? "réel" : "démo"}</span>
       </div>
 
-      <SearchBar search={props.search} onSelect={props.onSelectSearchResult} />
+      {props.showSearch ? (
+        <SearchBar search={props.search} onSelect={props.onSelectSearchResult} />
+      ) : (
+        <span className={styles.searchSpacer} aria-hidden="true" />
+      )}
 
       <div className={styles.actions}>
         <button
@@ -88,6 +94,15 @@ export function TopBar(props: TopBarProps): ReactNode {
           {props.busy
             ? "Construction…"
             : "Démo " + props.demoFileCount.toLocaleString("fr-FR")}
+        </button>
+        <button
+          type="button"
+          className={styles.iconAction}
+          onClick={props.onOpenSettings}
+          title="Configuration et fonctionnalités"
+          aria-label="Ouvrir la configuration"
+        >
+          <SlidersIcon size={16} />
         </button>
         <button
           type="button"

@@ -47,3 +47,16 @@ export interface HitResult {
   readonly kind: "file" | "folder";
   readonly box: Rect;
 }
+
+/** How file and folder tiles are coloured on the map. */
+export type MapColorMode = "language" | "size" | "age" | "git";
+
+/** Git porcelain status accepted by the `git` colour mode. */
+export type GitFileStatus =
+  | "modified"
+  | "added"
+  | "deleted"
+  | "renamed"
+  | "untracked"
+  | "conflict"
+  | "clean";

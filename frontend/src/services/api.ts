@@ -5,6 +5,9 @@ import type {
   DependencyGraph,
   FileDependenciesResponse,
   FileSymbolsResponse,
+  GitCommitsResponse,
+  GitDiffResponse,
+  GitStatusResponse,
   IndexStatus,
   OpenProjectResponse,
   PickResult,
@@ -125,6 +128,26 @@ export async function revealFile(fileId: string): Promise<void> {
     // Keep the status-based message.
   }
   throw new ApiError(message, response.status);
+}
+
+export function fetchGitStatus(): Promise<GitStatusResponse> {
+  return requestJson<GitStatusResponse>("/api/v1/git/status", undefined, 20_000);
+}
+
+export function fetchGitDiff(path: string): Promise<GitDiffResponse> {
+  return requestJson<GitDiffResponse>(
+    "/api/v1/git/file?path=" + encodeURIComponent(path),
+    undefined,
+    25_000,
+  );
+}
+
+export function fetchGitCommits(limit = 20): Promise<GitCommitsResponse> {
+  return requestJson<GitCommitsResponse>(
+    "/api/v1/git/commits?limit=" + encodeURIComponent(String(limit)),
+    undefined,
+    20_000,
+  );
 }
 
 export function fetchTreePage(offset: number, limit = 2_000): Promise<TreePage> {
