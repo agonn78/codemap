@@ -1,11 +1,13 @@
 # Mission 009.1 — rétablissement de la CI
 
-Statut : **en cours de validation sur GitHub Actions**.
+Statut : **CI rétablie et verte sur GitHub Actions** (runs `47851967561` et
+`47854305288`).
 
-Les trois derniers runs (`04bd7b6`, `411541a`, `e4a1f5a`) échouaient tous dans
-l'étape **Go tests** sur `ubuntu-latest`, `windows-latest` et `macos-latest`.
-Le job `build` était systématiquement ignoré (`needs: test`). Les logs ont été
-récupérés via l'API GitHub Actions, pas déduits des tests locaux.
+Les trois derniers runs avant correctif (`04bd7b6`, `411541a`, `e4a1f5a`)
+échouaient tous dans l'étape **Go tests** sur `ubuntu-latest`,
+`windows-latest` et `macos-latest`. Le job `build` était systématiquement
+ignoré (`needs: test`). Les logs ont été récupérés via l'API GitHub Actions,
+pas déduits des tests locaux.
 
 ## 1. Échecs constatés
 
@@ -37,40 +39,61 @@ Le job `build` n'a jamais été exécuté : il dépend du job `test`.
    un avec `Lstat`.
 4. **Archive jamais produite** (latent, révélé par l'audit) — le job `build`
    utilisait `stage="dist/..."` puis `cd dist && tar -czf "${stage}.tar.gz"`,
-   ce qui tentait d'écrire `dist/dist/...`. Le répertoire `dist/` n'était pas
-   créé avant `go build`, et `GITHUB_REF_NAME` d'une PR contient un `/`.
+   ce qui tentait d'écrire `dist/dist/...`. `GITHUB_REF_NAME` d'une PR contient
+   aussi un `/`, créant un chemin imbriqué invisible des globs d'upload.
+5. **Base d'index encore ouverte au nettoyage des tests** — `Manager.Close`
+   fermait l'index avant d'arrêter le watcher et ne waitait pas les
+   rafraîchissements ; un goroutine tardif pouvait encore tenir
+   `codemap-index.db`, ce qui faisait échouer `TempDir RemoveAll cleanup`.
 
 ## 3. Correctifs
 
 - `.github/workflows/ci.yml`
-  - ordre : `npm ci` → typecheck → tests frontend → `npm run build` → Go tests ;
-  - ajout de `go vet ./...` (vérification absente) et conservation de
-    `go test -race ./...` sous Linux ;
-  - `mkdir -p ../dist` avant la compilation du binaire ;
-  - normalisation de `GITHUB_REF_NAME` (`/` → `-`) ;
-  - archives créées depuis `dist/` avec le seul nom de base ;
-  - `persist-credentials: false` sur les checkouts.
+  - ordre : `npm ci` → typecheck → tests frontend → `npm run build` →
+    restauration de `.keep` → Go tests ;
+  - `go test -count=1`, `go vet ./...`, et `go test -race -count=1` avec
+    `CGO_ENABLED=1` sous Linux ;
+  - compilation et packaging : `dist/` créé, stage nettoyé, archives créées
+    depuis `dist/` avec le seul nom de base, noms assainis ;
+  - version issue de `git describe --tags --always` sur `main`, les PR et les
+    tags `v*` ; checkouts sans credentials persistés ; `timeout-minutes`.
 - `backend/internal/project/security.go`
-  - rejet des chemins `X:` sur toutes les plateformes ;
+  - rejet des chemins **drive-absolute** (`C:/…`, `C:\…`) sur toutes les
+    plateformes ; les noms POSIX légitimes du type `C:notes.txt` restent
+    valides, et Windows continue de refuser tout `:` (ADS, drive-relative) ;
   - `SecureResolve` ne compare plus `EvalSymlinks` au chemin non résolu ; la
-    boucle `Lstat` reste la barrière, et les lectures passent par
-    `os.OpenRoot` + `os.SameFile`.
+    boucle `Lstat` rejette les composants symboliques et les lectures passent
+    par `os.OpenRoot` + `os.SameFile`.
+- `backend/internal/project/manager.go`
+  - `Close` arrête le watcher et le timer d'événements avant l'index, attend
+    les goroutines de rafraîchissement (`refreshWG`) et ignore les événements
+    tardifs ; les rafraîchissements utilisent le contexte du manager.
 - `backend/internal/project/project_test.go`
-  - cas ajoutés : `C:relative`, `c:/tmp/x`, racine symbolique valide.
-- `docs/BUILD.md`
-  - ordre de validation documenté, commandes de clone propre corrigées.
+  - accès à `manager.active` protégés par `RLock`, cas `C:relative` POSIX,
+    racine symbolique valide, cas `c:/tmp/x`.
+- `.gitignore` : `/dist/` n'occulte plus la négation
+  `backend/internal/webui/dist/.keep`.
+- `scripts/build.ps1` / `scripts/build.sh` : `npm ci`, versions assainies,
+  restauration de `.keep`, ZIP Windows avec dossier racine, avertissement si
+  l'UI manque, architecture détectée via `go env GOARCH`.
+- `docs/BUILD.md`, `SECURITY.md`, `ARCHITECTURE.md`, `README.md`,
+  `ROADMAP.md`, `MASTER_PLAN.md` alignés sur l'ordre réel et les prérequis
+  (Node 22.12+, `-race` nécessite cgo/gcc).
 
-## 4. Validation locale (Windows, commit `51e4f37`)
+## 4. Validation locale (Windows, commit `ee28b1f`)
 
 - `go test -count=1 ./...` : tous les paquets passent, y compris
   `internal/webui` après compilation de l'interface.
+- `go test -count=10 ./internal/project` : stable après la correction de
+  fermeture du manager (plus de fichier SQLite verrouillé).
 - `go vet ./...` : OK.
-- Frontend : `npm ci` reproductible, `tsc` OK, 64 tests verts, 1 stress ignoré.
-- Build Windows et cross-build Linux OK ; archive Linux simulée avec la même
-  séquence que le workflow.
-- `actionlint` sur `ci.yml` : OK.
-- `go test -race` non exécutable localement (CGO indisponible) : validation
-  déléguée au runner Linux.
+- Frontend : `npm ci` reproductible (cache vide inclus), `tsc` OK, 64 tests
+  verts, 1 stress ignoré, build Vite OK.
+- Build Windows, cross-build Linux et archive Linux simulée avec la séquence
+  du workflow : OK. `scripts/build.ps1` produit un ZIP avec dossier racine.
+- `bash -n scripts/build.sh` et `actionlint` sur `ci.yml` : OK.
+- `go test -race` non exécutable localement (CGO/gcc indisponibles) :
+  validé par le runner Linux.
 
 ## 5. Validation GitHub Actions
 
@@ -86,13 +109,20 @@ Run **47851967561** sur le commit **51e4f37** : **succès complet**.
 | build (windows-latest, windows, amd64) | succès |
 | build (macos-latest, darwin, arm64) | succès |
 
-Le run de clôture, après consolidation des audits (règle POSIX, verrous de
-test, scripts et documentation), est consigné ci-dessous.
+Run **47854305288** sur le commit de consolidation **ee28b1f** : **succès
+complet** sur les mêmes 7 jobs (3 tests, 4 builds), après ajout des verrous de
+test, de l'arrêt propre du manager, de `-count=1`, de `.keep`, de la règle
+POSIX et des scripts reproductibles.
 
-<!-- FINAL_RUN -->
+Le commit de clôture ne modifie que ce rapport ; son run est le dernier de
+l'historique GitHub Actions.
 
 ## 6. Limites
 
 - Les actions sont épinglées par tag majeur (`@v4`, `@v5`), pas par SHA.
-- Node 22 est demandé en version flottante (`22`), pour suivre les correctifs.
+- Le dépôt n'a pas encore de tag : les builds de `main` sont versionnés par
+  leur hash court. Les tags `v*` déclenchent désormais la CI.
+- Node 22 est demandé en version flottante (`22`) ; les docs imposent 22.12+.
 - La CI ne couvre pas macOS Intel ni Windows ARM.
+- `go test -race` n'a pas pu être exécuté sur la machine Windows locale
+  (CGO/gcc absents) ; il est validé sur `ubuntu-latest`.
