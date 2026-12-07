@@ -5,6 +5,7 @@ backend/internal/webui/dist/*
 *.local
 .vite/
 coverage/
+dist/
 backend/codemap
 backend/codemap.exe
 backend/*.exe

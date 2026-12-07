@@ -1,0 +1,100 @@
+# Sécurité
+
+## Modèle de menace
+
+CodeMap est une application **locale**, mono-utilisateur, sans compte ni réseau
+sortant. Le serveur HTTP n'écoute que sur la loopback. Les menaces prises en
+compte :
+
+1. un dépôt ou un fichier hostile (chemins, symlinks, noms Unicode, contenu
+   piégé) ;
+2. une page web ouverte dans le navigateur qui tenterait d'appeler l'API locale ;
+3. une requête de recherche ou un filtre destiné à consommer les ressources ou à
+   injecter du SQL/FTS ;
+4. une fuite d'information via les chemins absolus, les extraits ou les logs.
+
+Hors périmètre : édition de code, exécution de code du dépôt, multi-utilisateur,
+synchronisation cloud, plugins.
+
+## Lecture seule
+
+- Le scanner et l'indexeur n'ouvrent les fichiers qu'en lecture.
+- Aucune route n'écrit dans le dépôt ouvert.
+- Un test vérifie que l'ouverture, l'indexation et la recherche ne modifient pas
+  l'arborescence du projet.
+
+## Chemins et liens symboliques
+
+- La racine est canonicalisée (`filepath.EvalSymlinks` + `Abs`).
+- Toute lecture repasse par `SecureResolve` : chemin relatif validé, résolution,
+  contrôle d'appartenance à la racine, puis `os.SameFile` entre `Lstat` et le
+  fichier ouvert pour détecter un remplacement.
+- Les traversées (`..`), chemins absolus, lecteurs Windows et composants nuls
+  sont rejetés. Les identifiants exposés sont opaques ; aucune route n'accepte de
+  chemin absolu.
+- Les liens symboliques sortants ne sont pas suivis ; le test API correspondant
+  est ignoré sur Windows lorsque la création de symlink exige un privilège.
+
+## Injection et filtres
+
+- Les requêtes FTS sont construites en échappant chaque terme : les opérateurs
+  (`OR`, `NEAR`, `*`, `:`, `^`, `-`, parenthèses) sont neutralisés. Les tests
+  couvrent ces entrées.
+- Le mode regex utilise RE2 (`regexp`), à temps linéaire, avec une longueur de
+  requête plafonnée à 256 caractères.
+- Les filtres `ext`, `language`, `folder` sont validés ; `folder` passe par
+  `ValidateRelative`. Aucune valeur n'est interpolée brute dans le SQL.
+- Les extraits sont renvoyés en texte brut avec des marqueurs `[[…]]`, jamais en
+  HTML. Le frontend n'utilise pas `dangerouslySetInnerHTML`.
+
+## Ressources
+
+- Requête ≤ 256 caractères, `limit` ≤ 100, `offset` ≤ 1000 pour le contenu.
+- Délai serveur de 10 s sur la recherche de contenu, 5 s sur les symboles.
+- Graphe : profondeur ≤ 4, 2 000 nœuds, 4 000 arêtes, `truncated` explicite.
+- Index : 1 Mio par fichier, budget total paramétrable, contenu plafonné.
+
+## Index local et secrets
+
+L'index FTS stocke une copie plafonnée du contenu texte dans
+`<répertoire de données>/codemap-index.db`. Conséquences :
+
+- des secrets présents dans un dépôt (`.env`, clés privées) peuvent être indexés
+  localement et apparaître dans la recherche de contenu ;
+- l'index n'est jamais envoyé sur le réseau, mais il persiste sur disque ;
+- supprimer `codemap-index.db` ou lancer une reconstruction efface ces données ;
+- les exclusions par défaut ne couvrent pas tous les fichiers sensibles : il faut
+  exclure explicitement les motifs nécessaires dans les projets concernés.
+
+Cette évolution est documentée dans `ARCHITECTURE.md` et `SEARCH.md` ; elle
+remplace la promesse antérieure « le contenu n'est jamais stocké ».
+
+## Surface HTTP
+
+- Écoute loopback uniquement, vérification d'origine pour les requêtes mutantes.
+- Jetons à usage unique et expiration pour l'ouverture de projet via le sélecteur
+  natif ; aucun chemin fourni par le navigateur n'est accepté.
+- Corps JSON limités, erreurs stables sans détail SQL.
+- Les WebSockets ne diffusent que des métadonnées de projet, jamais de contenu.
+
+## Risques résiduels
+
+- Analyse lexicale non sûre par construction : un fichier peut produire des
+  symboles faux, mais cela ne peut pas exécuter de code.
+- Déni de service local accidentel possible sur un très gros dépôt (indexation
+  initiale) ; l'opération est annulable et reprend par contrôle de mtime.
+- Les symlinks ne sont pas testés automatiquement sur Windows sans privilège.
+- Pas de signature de code ni de mise à jour automatique.
+
+## Vérifications
+
+~~~bash
+cd backend
+go test ./...
+go test -race ./...
+go vet ./...
+~~~
+
+Les tests de sécurité vivent dans `internal/project/project_test.go`
+(`TestValidateRelativeRejectsTraversalAndAbsolutePaths`,
+`TestSecureResolveAndSymlinks`) et `internal/httpapi/security_test.go`.

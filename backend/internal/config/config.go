@@ -9,7 +9,8 @@ import (
 	"strings"
 )
 
-const Version = "0.2.0"
+// Version is overridden at build time via -ldflags -X.
+var Version = "0.2.0"
 
 type Config struct {
 	Addr            string

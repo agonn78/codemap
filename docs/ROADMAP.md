@@ -24,7 +24,7 @@
 - [x] Frontend embarqué dans le binaire Go via embed.FS, serveur loopback.
 - [x] Tests scan/sécurité/contenu/recherche/watcher/API/persistance/embed.
 
-## Mission 003 — layout incrémental et très grandes cartes
+## Mission 003 — layout incrémental et très grandes cartes (terminée)
 
 - Cache de layout par sous-arbre, conservation des rectangles inchangés.
 - Calcul du layout en Web Worker, hors thread principal.
@@ -34,7 +34,32 @@
 - Mesures navigateur automatisées (CDP), budgets CPU/GPU et tests de régression.
 - Optimisation du scan et de la sérialisation pour les arborescences de plus de 100 000 nœuds.
 
-## Mission 004 — exploration avancée
+## Mission 004 — recherche de contenu (terminée)
+
+- [x] Index FTS5 local, base dédiée, indexation asynchrone et incrémentale.
+- [x] Recherche tokens/phrase/regex, filtres, extraits, navigation à la ligne.
+- [x] Statut d'index, reconstruction, progression dans l'interface.
+
+## Mission 005 — intelligence de code (terminée, v1)
+
+- [x] AST Go exact ; fournisseurs lexicaux pour TS/JS, Python, PHP, C#, Java, Rust, C/C++, SQL, PowerShell.
+- [x] Stockage persistant des symboles/imports, invalidation par hash et version.
+- [x] Résolution best-effort des imports avec états résolu/externe/non résolu.
+- [x] API symboles/dépendances/graphe borné et panneau d'intelligence.
+
+## Mission 006 — packaging et CI (terminée)
+
+- [x] Scripts de build Windows/Linux, UI embarquée, archives portables.
+- [x] CI GitHub Actions multi-OS et multi-architectures.
+- [ ] Installeurs natifs signés (recettes documentées, non produits ici).
+
+## Mission 007 — QA et sécurité (terminée)
+
+- [x] Tests de sécurité (traversée, symlink, lecture seule, bornes de requête).
+- [x] Tests backend avec `-race`, régression complète frontend/backend.
+- [x] Documentation du modèle de menace et des risques résiduels.
+
+## Exploration avancée (suite)
 
 - Recherche dans le contenu, index local sans cloud.
 - Graphe de dépendances (imports, modules, services), calques thématiques.

@@ -1,0 +1,116 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Go tests
+        working-directory: backend
+        run: go test ./...
+      - name: Go race tests
+        if: runner.os == 'Linux'
+        working-directory: backend
+        run: go test -race ./...
+      - name: Frontend install
+        working-directory: frontend
+        run: npm ci
+      - name: Frontend typecheck
+        working-directory: frontend
+        run: npm run typecheck
+      - name: Frontend tests
+        working-directory: frontend
+        run: npm test
+
+  build:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            goos: linux
+            goarch: amd64
+          - os: ubuntu-latest
+            goos: linux
+            goarch: arm64
+          - os: windows-latest
+            goos: windows
+            goarch: amd64
+          - os: macos-latest
+            goos: darwin
+            goarch: arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build UI
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+      - name: Restore embed placeholder
+        shell: bash
+        run: touch backend/internal/webui/dist/.keep
+      - name: Build binary
+        working-directory: backend
+        shell: bash
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: "0"
+        run: |
+          version="${GITHUB_REF_NAME:-0.2.0}"
+          name="codemap"
+          if [ "$GOOS" = "windows" ]; then name="codemap.exe"; fi
+          go build -trimpath -ldflags "-s -w -X github.com/codemap-dev/codemap/backend/internal/config.Version=$version" -o "../dist/$name" ./cmd/codemap
+      - name: Package archive
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME:-0.2.0}"
+          stage="dist/codemap-$version-${GOOS:-${{ matrix.goos }}}-${GOARCH:-${{ matrix.goarch }}}"
+          mkdir -p "$stage/docs"
+          cp dist/codemap.exe "$stage/" 2>/dev/null || cp dist/codemap "$stage/codemap"
+          cp README.md LICENSE "$stage/"
+          cp docs/BUILD.md "$stage/docs/"
+          if [ "${{ matrix.goos }}" = "windows" ]; then
+            (cd dist && 7z a "${stage}.zip" "$(basename "$stage")") || (cd dist && tar -czf "${stage}.tar.gz" "$(basename "$stage")")
+          else
+            (cd dist && tar -czf "${stage}.tar.gz" "$(basename "$stage")")
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: codemap-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+          if-no-files-found: error
