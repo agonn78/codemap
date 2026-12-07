@@ -292,14 +292,16 @@ jobs:
         run: |
           mkdir -p release-assets
           bash scripts/release-notes.sh "$TAG" release-assets/RELEASE_NOTES.md "$VERSION"
+      - name: Stage release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp dist/codemap-windows-amd64.zip dist/codemap-linux-amd64.tar.gz dist/SHA256SUMS release-assets/
+          test -f release-assets/RELEASE_NOTES.md
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-assets
-          path: |
-            dist/*.zip
-            dist/*.tar.gz
-            dist/SHA256SUMS
-            release-assets/RELEASE_NOTES.md
+          path: release-assets/*
           if-no-files-found: error
           retention-days: 7
 
