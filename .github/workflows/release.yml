@@ -331,8 +331,7 @@ jobs:
             dist/*.zip dist/*.tar.gz dist/SHA256SUMS \
             --draft \
             --title "CodeMap v$VERSION" \
-            --notes-file dist/RELEASE_NOTES.md \
-            --verify-tag
+            --notes-file dist/RELEASE_NOTES.md
           names="$(gh release view "$TAG" --json assets --jq '.assets[].name' | sort)"
           expected="$(printf '%s\n' codemap-linux-amd64.tar.gz codemap-windows-amd64.zip SHA256SUMS | sort)"
           if [ "$names" != "$expected" ]; then
