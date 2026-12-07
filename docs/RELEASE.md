@@ -88,9 +88,9 @@ Deux possibilités :
      exacte d'une release ;
    - **sans tag** (champ vide) : compile et empaquette le commit courant avec
      la version de test `0.0.0-dryrun.<hash>`.
-   Dans les deux cas, les tests, le build, les archives, les sommes SHA256 et
-   les artefacts `release-windows-amd64` / `release-linux-amd64` sont produits.
-   Aucune Release n'est créée.
+   Dans les deux cas, les tests, le build, les archives, les sommes SHA256,
+   les notes et l'artefact `release-assets` (archives + `SHA256SUMS` + notes)
+   sont produits. Aucune Release n'est créée.
 2. En ligne de commande, si GitHub CLI est installé et authentifié :
 
    ~~~bash

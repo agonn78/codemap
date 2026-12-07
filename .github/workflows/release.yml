@@ -246,18 +246,16 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  publish:
+  finalize:
     needs: [validate, build]
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     timeout-minutes: 15
     runs-on: ubuntu-latest
-    environment: release
     permissions:
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ needs.validate.outputs.tag }}
+          ref: ${{ needs.validate.outputs.commit }}
           fetch-depth: 0
           fetch-tags: true
           persist-credentials: false
@@ -270,20 +268,53 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          archives="$(find dist -maxdepth 1 -type f \( -name '*.zip' -o -name '*.tar.gz' \) | wc -l)"
-          if [ "$archives" -ne 2 ]; then
-            echo "release: expected 2 archives, found $archives" >&2
-            find dist -maxdepth 2 -type f >&2
+          for archive in codemap-windows-amd64.zip codemap-linux-amd64.tar.gz; do
+            test -f "dist/$archive"
+          done
+          checksums="$(find dist -maxdepth 1 -type f -name '*.sha256' | wc -l)"
+          if [ "$checksums" -ne 2 ]; then
+            echo "release: expected 2 checksum files, found $checksums" >&2
             exit 1
           fi
           cat dist/*.sha256 > dist/SHA256SUMS
+          if [ "$(wc -l < dist/SHA256SUMS)" -ne 2 ]; then
+            echo "release: SHA256SUMS must contain exactly 2 lines" >&2
+            exit 1
+          fi
           (cd dist && sha256sum -c SHA256SUMS)
       - name: Generate release notes
         shell: bash
         env:
           TAG: ${{ needs.validate.outputs.tag }}
+          VERSION: ${{ needs.validate.outputs.version }}
           BUILD_DATE: ${{ needs.validate.outputs.build_date }}
-        run: bash scripts/release-notes.sh "$TAG" RELEASE_NOTES.md
+        run: |
+          mkdir -p release-assets
+          bash scripts/release-notes.sh "$TAG" release-assets/RELEASE_NOTES.md "$VERSION"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-assets
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+            dist/SHA256SUMS
+            release-assets/RELEASE_NOTES.md
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [validate, finalize]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release-assets
+          path: dist
       - name: Create draft release
         shell: bash
         env:
@@ -295,11 +326,13 @@ jobs:
             dist/*.zip dist/*.tar.gz dist/SHA256SUMS \
             --draft \
             --title "CodeMap v$VERSION" \
-            --notes-file RELEASE_NOTES.md \
+            --notes-file dist/RELEASE_NOTES.md \
             --verify-tag
-          count="$(gh release view "$TAG" --json assets --jq '.assets | length')"
-          if [ "$count" -ne 3 ]; then
-            echo "release: expected 3 assets (2 archives + SHA256SUMS), found $count" >&2
+          names="$(gh release view "$TAG" --json assets --jq '.assets[].name' | sort)"
+          expected="$(printf '%s\n' codemap-linux-amd64.tar.gz codemap-windows-amd64.zip SHA256SUMS | sort)"
+          if [ "$names" != "$expected" ]; then
+            echo "release: unexpected draft assets:" >&2
+            printf '%s\n' "$names" >&2
             exit 1
           fi
           gh release view "$TAG" --json assets --jq '.assets[].name'

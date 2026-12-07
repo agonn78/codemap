@@ -1,5 +1,6 @@
 node_modules/
 frontend/dist/
+release-assets/
 backend/internal/webui/dist/*
 !backend/internal/webui/dist/.keep
 *.local

@@ -58,7 +58,8 @@ valeurs diffèrent, ne pas exécuter le binaire et retélécharger l'archive.
    Expand-Archive .\codemap-windows-amd64.zip -DestinationPath .\codemap
    ~~~
 
-2. Lancer `codemap.exe`. Le navigateur s'ouvre sur
+2. Lancer `.codemapcodemap-windows-amd64codemap.exe`
+   (ou se placer dans le dossier extrait). Le navigateur s'ouvre sur
    `http://127.0.0.1:8080`.
 
 Le binaire n'est pas signé Authenticode. Windows SmartScreen peut afficher

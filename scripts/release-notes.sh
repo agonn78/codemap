@@ -5,25 +5,39 @@
 # Usage: scripts/release-notes.sh <tag> [output]
 set -euo pipefail
 
-tag="${1:?usage: release-notes.sh <tag> [output]}"
+tag="${1:?usage: release-notes.sh <tag> [output] [version]}"
 out="${2:-RELEASE_NOTES.md}"
-case "$tag" in
-  v[0-9]*.[0-9]*.[0-9]*) ;;
-  *) echo "release-notes: invalid tag $tag" >&2; exit 1 ;;
-esac
-
-commit="$(git rev-parse --verify "$tag^{commit}")"
-short="$(git rev-parse --short "$tag^{commit}")"
-previous="$(git describe --tags --abbrev=0 "$tag^" 2>/dev/null || true)"
-if [ -n "$previous" ]; then
-  range="$previous..$tag"
+version="${3:-}"
+if [ "$tag" = "dry-run" ]; then
+  commit="$(git rev-parse HEAD)"
+  short="$(git rev-parse --short HEAD)"
+  previous="$(git describe --tags --abbrev=0 HEAD 2>/dev/null || true)"
+  if [ -n "$previous" ]; then
+    range="$previous..HEAD"
+  else
+    range="HEAD"
+  fi
+  title="CodeMap ${version:-dry-run}"
 else
-  range="$tag"
+  if ! [[ "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+    echo "release-notes: invalid tag $tag" >&2
+    exit 1
+  fi
+  version="${version:-${tag#v}}"
+  commit="$(git rev-parse --verify "$tag^{commit}")"
+  short="$(git rev-parse --short "$tag^{commit}")"
+  previous="$(git describe --tags --abbrev=0 "$tag^" 2>/dev/null || true)"
+  if [ -n "$previous" ]; then
+    range="$previous..$tag"
+  else
+    range="$tag"
+  fi
+  title="CodeMap $tag"
 fi
 build_date="${BUILD_DATE:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
 
 {
-  printf '# CodeMap %s\n\n' "$tag"
+  printf '# %s\n\n' "$title"
   printf '**Commit source :** `%s`  \n' "$short"
   printf '**Date de compilation :** %s\n\n' "$build_date"
   printf '## Changements\n\n'
