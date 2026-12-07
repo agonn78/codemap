@@ -48,7 +48,8 @@ un petit écran affiche moins de fichiers au même zoom. Seuils actuels
 
 | Taille écran | Mode | Contenu |
 | --- | --- | --- |
-| < 96 × 34 px | aucun | Le nom reste dessiné par PixiJS |
+| < 24 × 10 px | aucun | Le nom reste dessiné par PixiJS |
+| ≥ 24 × 10 px | `micro` | 1 à 4 lignes à 5–6 px, sans en-tête |
 | ≥ 96 × 34 px | `snippet` | Nom + 2 à 10 lignes, sans numéros |
 | ≥ 150 × 56 px | `lines` | Nom + 3 à 18 lignes, numéros si largeur ≥ 240 |
 | ≥ 340 × 150 px | `lines` | Jusqu'à 56 lignes, numéros |

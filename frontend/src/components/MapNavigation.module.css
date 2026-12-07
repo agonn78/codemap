@@ -126,3 +126,7 @@
     max-width: 84px;
   }
 }
+:global(html[data-browser="safari"]) .bar {
+  background: #0b0f15;
+  backdrop-filter: none;
+}

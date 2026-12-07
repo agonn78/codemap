@@ -73,3 +73,8 @@
     transform: rotate(360deg);
   }
 }
+:global(html[data-browser="safari"]) .loading,
+:global(html[data-browser="safari"]) .error {
+  background: #0d1219;
+  backdrop-filter: none;
+}

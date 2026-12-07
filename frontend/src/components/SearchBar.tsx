@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { SearchResult, SearchState } from "../features/search/useSearch";
+import { SEARCH_STEP_EVENT } from "../features/search/searchEvents";
+import { MOD_LABEL } from "../utils/platform";
 import { FileIcon, FolderIcon, SearchIcon } from "./icons";
 import styles from "./SearchBar.module.css";
 
@@ -16,6 +18,23 @@ export function SearchBar(props: SearchBarProps): ReactNode {
   useEffect(() => {
     setActiveIndex(0);
   }, [search.results]);
+
+  useEffect(() => {
+    const onStep = (event: Event): void => {
+      const step = (event as CustomEvent<number>).detail === -1 ? -1 : 1;
+      setActiveIndex((index) => {
+        if (search.results.length === 0) return 0;
+        return Math.min(search.results.length - 1, Math.max(0, index + step));
+      });
+    };
+    window.addEventListener(SEARCH_STEP_EVENT, onStep);
+    return () => window.removeEventListener(SEARCH_STEP_EVENT, onStep);
+  }, [search.results.length]);
+
+  useEffect(() => {
+    const active = rootRef.current?.querySelector<HTMLElement>('[aria-selected="true"]');
+    active?.scrollIntoView({ block: "nearest" });
+  }, [activeIndex, search.results]);
 
   useEffect(() => {
     if (!search.open) return;
@@ -39,7 +58,9 @@ export function SearchBar(props: SearchBarProps): ReactNode {
         <SearchIcon size={14} className={styles.icon} />
         <input
           className={styles.input}
+          id="global-search-input"
           type="search"
+          title={"Rechercher (" + MOD_LABEL + "+F)"}
           value={search.query}
           placeholder={
             search.scope === "content"

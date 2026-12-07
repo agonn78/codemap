@@ -420,3 +420,7 @@ button:disabled {
     justify-content: center;
   }
 }
+:global(html[data-browser="safari"]) .overlay {
+  background: rgba(3, 6, 10, 0.82);
+  backdrop-filter: none;
+}

@@ -74,3 +74,29 @@
     display: none;
   }
 }
+.speed {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 5px;
+  font-size: 9.5px;
+  color: #6f7e92;
+}
+
+.speed input {
+  width: 88px;
+  accent-color: #5b9cff;
+  cursor: pointer;
+}
+
+.speedValue {
+  min-width: 34px;
+  text-align: right;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  color: #9db4d0;
+}
+:global(html[data-browser="safari"]) .hud {
+  background: #0c1117;
+  backdrop-filter: none;
+}

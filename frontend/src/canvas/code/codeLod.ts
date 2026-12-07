@@ -10,6 +10,8 @@ export interface CodeSurfacePlan {
   readonly headerHeight: number;
   /** True when the surface may capture wheel/scroll from the map. */
   readonly interactive: boolean;
+  /** Micro preview: no header, tiny code, used for otherwise unreadable tiles. */
+  readonly compact?: boolean;
 }
 
 export interface ViewportCamera {
@@ -59,7 +61,24 @@ export function planCodeSurface(
       interactive: true,
     };
   }
-  if (width < 96 || height < 34) return null;
+  if (width < 96 || height < 34) {
+    if (width >= 24 && height >= 10) {
+      const fontSize = width >= 48 ? 6 : 5;
+      const lineHeight = 6;
+      const rows = Math.floor(height / lineHeight);
+      return {
+        mode: "snippet",
+        maxLines: clamp(rows, 1, 4),
+        lineNumbers: false,
+        fontSize,
+        lineHeight,
+        headerHeight: 0,
+        interactive: false,
+        compact: true,
+      };
+    }
+    return null;
+  }
 
   if (selected && width >= 460 && height >= 300) {
     return {

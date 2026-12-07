@@ -1,6 +1,7 @@
 import { useEffect, useRef, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import type { LayoutResult } from "../types/layout";
 import type { MapSnapshot, Rect } from "../types";
+import { CloseIcon } from "./icons";
 import { folderAccent } from "../canvas/renderer/theme";
 import styles from "./Minimap.module.css";
 
@@ -8,6 +9,7 @@ export interface MinimapProps {
   readonly layout: LayoutResult | null;
   readonly snapshot: MapSnapshot | null;
   readonly onNavigate: (worldX: number, worldY: number) => void;
+  readonly onHide: () => void;
 }
 
 const WIDTH = 228;
@@ -103,6 +105,19 @@ export function Minimap(props: MinimapProps): ReactNode {
     }
   }, [props.layout, props.snapshot]);
 
+  const navigateByKeyboard = (dx: number, dy: number): void => {
+    const bounds = boundsRef.current;
+    if (!bounds) return;
+    const viewport = props.snapshot?.viewportWorld;
+    const centerX = viewport ? viewport.x + viewport.width / 2 : bounds.x + bounds.width / 2;
+    const centerY = viewport ? viewport.y + viewport.height / 2 : bounds.y + bounds.height / 2;
+    const stepX = (viewport?.width ?? bounds.width * 0.3) * 0.5;
+    const stepY = (viewport?.height ?? bounds.height * 0.3) * 0.5;
+    const x = Math.min(bounds.x + bounds.width, Math.max(bounds.x, centerX + dx * stepX));
+    const y = Math.min(bounds.y + bounds.height, Math.max(bounds.y, centerY + dy * stepY));
+    navigateRef.current(x, y);
+  };
+
   const navigateFromEvent = (event: ReactPointerEvent<HTMLCanvasElement>): void => {
     const mapping = mappingRef.current;
     const bounds = boundsRef.current;
@@ -119,16 +134,50 @@ export function Minimap(props: MinimapProps): ReactNode {
     <div className={styles.wrap}>
       <div className={styles.head}>
         <span>Vue d'ensemble</span>
-        <span className={styles.ratio}>
-          {props.snapshot ? Math.round(props.snapshot.camera.zoom * 100) + " %" : "—"}
-        </span>
+        <div className={styles.headRight}>
+          <span className={styles.ratio}>
+            {props.snapshot ? Math.round(props.snapshot.camera.zoom * 100) + " %" : "—"}
+          </span>
+          <button
+            type="button"
+            className={styles.hide}
+            onClick={props.onHide}
+            title="Masquer la mini-carte (M)"
+            aria-label="Masquer la mini-carte"
+          >
+            <CloseIcon size={12} />
+          </button>
+        </div>
       </div>
       <canvas
         ref={canvasRef}
         className={styles.canvas}
         style={{ width: WIDTH, height: HEIGHT }}
-        role="img"
-        aria-label="Mini-carte du projet"
+        role="application"
+        tabIndex={0}
+        data-codemap-keyboard="true"
+        aria-label="Mini-carte du projet. Flèches pour déplacer la vue, Début pour centrer."
+        onKeyDown={(event) => {
+          const step =
+            event.key === "ArrowLeft"
+              ? [-1, 0]
+              : event.key === "ArrowRight"
+                ? [1, 0]
+                : event.key === "ArrowUp"
+                  ? [0, -1]
+                  : event.key === "ArrowDown"
+                    ? [0, 1]
+                    : null;
+          if (step) {
+            event.preventDefault();
+            event.stopPropagation();
+            navigateByKeyboard(step[0] ?? 0, step[1] ?? 0);
+          } else if (event.key === "Home") {
+            event.preventDefault();
+            event.stopPropagation();
+            navigateByKeyboard(0, 0);
+          }
+        }}
         onPointerDown={(event) => {
           draggingRef.current = true;
           try {

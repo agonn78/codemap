@@ -548,3 +548,8 @@ details[open] > .sectionSummary::before {
 .readButton:hover {
   background: #a6c8ff;
 }
+.revealError {
+  margin: 8px 0 0;
+  font-size: 9.5px;
+  color: #d69a9a;
+}

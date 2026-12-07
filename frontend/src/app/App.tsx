@@ -1,12 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { CodeMapDataset, MapSelection, MapSnapshot } from "../types";
 import type { LayoutResult } from "../types/layout";
 import { TopBar } from "../components/TopBar";
 import { MapCanvas } from "../components/MapCanvas";
 import { Minimap } from "../components/Minimap";
 import { ZoomHud } from "../components/ZoomHud";
+import { CommandPalette, type PaletteAction } from "../components/CommandPalette";
+import { ShortcutsDialog } from "../components/ShortcutsDialog";
+import { SettingsDialog } from "../components/SettingsDialog";
+import { GridIcon, SlidersIcon } from "../components/icons";
 import { SidePanel } from "../components/SidePanel";
-import { CodeOverlay } from "../components/CodeOverlay";
 import { MapNavigation } from "../components/MapNavigation";
 import {
   buildBreadcrumb,
@@ -18,10 +21,23 @@ import type { SearchResult } from "../features/search/useSearch";
 import { useSearch } from "../features/search/useSearch";
 import { useProjectWorkspace } from "../features/project/useProjectWorkspace";
 import { MapEngine } from "../canvas/engine/MapEngine";
+import { DEFAULT_ZOOM_SPEED, sanitizeZoomSpeed } from "../canvas/camera/zoomSpeed";
+import { DEFAULT_PAN_SPEED, sanitizePanSpeed } from "../canvas/camera/panSpeed";
+import {
+  DEFAULT_SCROLL_MODE,
+  sanitizeScrollMode,
+  type ScrollMode,
+} from "../canvas/camera/scrollMode";
+import { dispatchSearchStep } from "../features/search/searchEvents";
 import { fetchPreferences, savePreferences } from "../services/api";
 import { useBackendStatus } from "../hooks/useBackendStatus";
 import { formatNumber } from "../utils/format";
 import styles from "./App.module.css";
+
+const loadCodeOverlay = () => import("../components/CodeOverlay");
+const CodeOverlay = lazy(() =>
+  loadCodeOverlay().then((module) => ({ default: module.CodeOverlay })),
+);
 
 type Preferences = Record<string, unknown>;
 
@@ -54,6 +70,14 @@ export function App(): ReactNode {
   const [historyFlags, setHistoryFlags] = useState({ back: false, forward: false });
   const navTimerRef = useRef<number | null>(null);
   const [panelOpen, setPanelOpen] = useState(() => window.innerWidth > 1080);
+  const [zoomSpeed, setZoomSpeed] = useState(DEFAULT_ZOOM_SPEED);
+  const [panSpeed, setPanSpeed] = useState(DEFAULT_PAN_SPEED);
+  const [scrollMode, setScrollMode] = useState<ScrollMode>(DEFAULT_SCROLL_MODE);
+  const [commandOpen, setCommandOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [hudVisible, setHudVisible] = useState(true);
+  const [minimapVisible, setMinimapVisible] = useState(true);
   const [ready, setReady] = useState(false);
   const [layoutBusy, setLayoutBusy] = useState(false);
   const [engineError, setEngineError] = useState<string | null>(null);
@@ -265,6 +289,108 @@ export function App(): ReactNode {
     [navigateToNode],
   );
 
+  const focusSearch = useCallback(() => {
+    const input = document.getElementById("global-search-input");
+    if (input instanceof HTMLInputElement && input.offsetParent !== null) {
+      input.focus();
+      input.select();
+      return;
+    }
+    setCommandOpen(true);
+  }, []);
+
+  const resetInteraction = useCallback(() => {
+    setZoomSpeed(1);
+    setPanSpeed(1);
+    setScrollMode(DEFAULT_SCROLL_MODE);
+    setHudVisible(true);
+    setMinimapVisible(true);
+  }, []);
+
+  const paletteActions = useMemo<PaletteAction[]>(
+    () => [
+      {
+        id: "recenter",
+        label: "Recentrer la carte",
+        hint: "F / 0",
+        keywords: "accueil fit home",
+        run: recenter,
+      },
+      {
+        id: "zoom-in",
+        label: "Zoom avant",
+        hint: "+ · Page↑",
+        run: zoomIn,
+      },
+      {
+        id: "zoom-out",
+        label: "Zoom arrière",
+        hint: "− · Page↓",
+        run: zoomOut,
+      },
+      {
+        id: "panel",
+        label: panelOpen ? "Masquer le panneau" : "Afficher le panneau",
+        hint: "Inspection",
+        keywords: "side panel details",
+        run: () => setPanelOpen((value) => !value),
+      },
+      {
+        id: "project",
+        label: "Ouvrir un projet…",
+        hint: "Dossier local",
+        keywords: "folder open recent",
+        run: () => {
+          setProjectDialogOpen(true);
+          void workspace.refreshProjects();
+        },
+      },
+      {
+        id: "demo",
+        label: "Recharger la démonstration",
+        hint: "10 000 fichiers",
+        keywords: "demo exemple",
+        run: loadDemo,
+      },
+      {
+        id: "hud",
+        label: hudVisible ? "Masquer le HUD de zoom" : "Afficher le HUD de zoom",
+        hint: "H",
+        keywords: "overlay zoom vitesses",
+        run: () => setHudVisible((value) => !value),
+      },
+      {
+        id: "minimap",
+        label: minimapVisible ? "Masquer la mini-carte" : "Afficher la mini-carte",
+        hint: "M",
+        keywords: "minimap overview",
+        run: () => setMinimapVisible((value) => !value),
+      },
+      {
+        id: "shortcuts",
+        label: "Raccourcis clavier",
+        hint: "?",
+        keywords: "aide help keyboard",
+        run: () => setShortcutsOpen(true),
+      },
+      {
+        id: "settings",
+        label: "Réglages d'interaction",
+        hint: "Vitesses et défilement",
+        keywords: "preferences zoom pan trackpad",
+        run: () => setSettingsOpen(true),
+      },
+    ],
+    [hudVisible, loadDemo, minimapVisible, panelOpen, recenter, workspace.refreshProjects, zoomIn, zoomOut],
+  );
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void loadCodeOverlay();
+    }, 1_500);
+    return () => window.clearTimeout(timer);
+  }, []);
+
   useEffect(() => {
     const key = (workspace.project?.id ?? "demo") + ":" + workspace.openEpoch;
     if (historyKeyRef.current === key) return;
@@ -311,6 +437,97 @@ export function App(): ReactNode {
   }, [goBack, goForward]);
 
   useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      const target = event.target;
+      const element = target instanceof HTMLElement ? target : null;
+      const inEditable =
+        element !== null &&
+        (element.tagName === "INPUT" ||
+          element.tagName === "TEXTAREA" ||
+          element.tagName === "SELECT" ||
+          element.isContentEditable);
+      const inCodeMirror = element !== null && element.closest(".cm-editor") !== null;
+      const mod = event.metaKey || event.ctrlKey;
+      const dialogOpen = commandOpen || shortcutsOpen || settingsOpen || projectDialogOpen;
+
+      if (mod && !event.altKey) {
+        const key = event.key.toLowerCase();
+        if (key === "k") {
+          if (projectDialogOpen) return;
+          event.preventDefault();
+          event.stopPropagation();
+          setCommandOpen((value) => !value);
+          setShortcutsOpen(false);
+          setSettingsOpen(false);
+          return;
+        }
+        if (key === "f") {
+          if (inCodeMirror || dialogOpen) return;
+          event.preventDefault();
+          focusSearch();
+          return;
+        }
+        if (key === "g") {
+          if (inCodeMirror || dialogOpen) return;
+          event.preventDefault();
+          if (!search.open && search.query.trim()) search.setQuery(search.query);
+          window.setTimeout(() => dispatchSearchStep(event.shiftKey ? -1 : 1), 0);
+          return;
+        }
+        if (key === "[" || key === "]") {
+          if (inEditable || dialogOpen) return;
+          event.preventDefault();
+          if (key === "[") goBack();
+          else goForward();
+          return;
+        }
+      }
+
+      if (!mod && !event.altKey && !dialogOpen && !inEditable) {
+        const plain = event.key.toLowerCase();
+        if (plain === "h") {
+          event.preventDefault();
+          setHudVisible((value) => !value);
+          return;
+        }
+        if (plain === "m") {
+          event.preventDefault();
+          setMinimapVisible((value) => !value);
+          return;
+        }
+      }
+
+      if (!mod && !event.altKey && !dialogOpen && !inEditable && event.key === "?") {
+        event.preventDefault();
+        setShortcutsOpen(true);
+        return;
+      }
+
+      if (!mod && !event.altKey && !dialogOpen && !inEditable && event.key === "Enter") {
+        if (element && (element.tagName === "BUTTON" || element.tagName === "A")) return;
+        if (element?.getAttribute("role") === "button") return;
+        if (selectedNode?.type === "file") {
+          event.preventDefault();
+          navigateToNode(selectedNode.id);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [
+    commandOpen,
+    focusSearch,
+    goBack,
+    goForward,
+    navigateToNode,
+    projectDialogOpen,
+    search,
+    selectedNode,
+    settingsOpen,
+    shortcutsOpen,
+  ]);
+
+  useEffect(() => {
     let disposed = false;
     fetchPreferences()
       .then((values) => {
@@ -319,6 +536,13 @@ export function App(): ReactNode {
         setPreferencesLoaded(true);
         const panel = values["ui.panelOpen"];
         if (typeof panel === "boolean" && window.innerWidth > 980) setPanelOpen(panel);
+        setZoomSpeed(sanitizeZoomSpeed(values["ui.zoomSpeed"]));
+        setPanSpeed(sanitizePanSpeed(values["ui.panSpeed"]));
+        setScrollMode(sanitizeScrollMode(values["ui.scrollMode"]));
+        const hud = values["ui.hudVisible"];
+        if (typeof hud === "boolean") setHudVisible(hud);
+        const minimap = values["ui.minimapVisible"];
+        if (typeof minimap === "boolean") setMinimapVisible(minimap);
       })
       .catch(() => {
         setPreferencesLoaded(true);
@@ -332,6 +556,73 @@ export function App(): ReactNode {
   useEffect(() => {
     void workspace.refreshProjects();
   }, [workspace.refreshProjects, backend.state]);
+
+  useEffect(() => {
+    engineRef.current?.setZoomSpeed(zoomSpeed);
+  }, [zoomSpeed, engine]);
+
+  useEffect(() => {
+    engineRef.current?.setPanSpeed(panSpeed);
+  }, [panSpeed, engine]);
+
+  useEffect(() => {
+    engineRef.current?.setScrollMode(scrollMode);
+  }, [scrollMode, engine]);
+
+  useEffect(() => {
+    if (!preferencesLoaded) return;
+    const timer = window.setTimeout(() => {
+      preferencesRef.current = { ...preferencesRef.current, "ui.zoomSpeed": zoomSpeed };
+      savePreferences({ "ui.zoomSpeed": zoomSpeed }).catch(() => {
+        // Offline mode: preference persistence is best effort.
+      });
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [zoomSpeed, preferencesLoaded]);
+
+  useEffect(() => {
+    if (!preferencesLoaded) return;
+    const timer = window.setTimeout(() => {
+      preferencesRef.current = { ...preferencesRef.current, "ui.panSpeed": panSpeed };
+      savePreferences({ "ui.panSpeed": panSpeed }).catch(() => {
+        // Offline mode: preference persistence is best effort.
+      });
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [panSpeed, preferencesLoaded]);
+
+  useEffect(() => {
+    if (!preferencesLoaded) return;
+    const timer = window.setTimeout(() => {
+      preferencesRef.current = { ...preferencesRef.current, "ui.scrollMode": scrollMode };
+      savePreferences({ "ui.scrollMode": scrollMode }).catch(() => {
+        // Offline mode: preference persistence is best effort.
+      });
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [scrollMode, preferencesLoaded]);
+
+  useEffect(() => {
+    if (!preferencesLoaded) return;
+    const timer = window.setTimeout(() => {
+      preferencesRef.current = { ...preferencesRef.current, "ui.hudVisible": hudVisible };
+      savePreferences({ "ui.hudVisible": hudVisible }).catch(() => {
+        // Offline mode: preference persistence is best effort.
+      });
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [hudVisible, preferencesLoaded]);
+
+  useEffect(() => {
+    if (!preferencesLoaded) return;
+    const timer = window.setTimeout(() => {
+      preferencesRef.current = { ...preferencesRef.current, "ui.minimapVisible": minimapVisible };
+      savePreferences({ "ui.minimapVisible": minimapVisible }).catch(() => {
+        // Offline mode: preference persistence is best effort.
+      });
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [minimapVisible, preferencesLoaded]);
 
   useEffect(() => {
     if (!preferencesHydrated.current) {
@@ -464,29 +755,67 @@ export function App(): ReactNode {
               }
             }}
           />
-          <CodeOverlay
-            engine={engine}
-            dataset={dataset}
-            selection={selection}
-            activatedId={activatedId}
-            readingLine={
-              revealLine && revealLine.fileId === selection?.id ? revealLine.line : null
-            }
-            panelOpen={panelOpen}
-            onCloseReading={() => {
-              // Keep the selection and breadcrumb; only the card closes.
-              setActivatedId(null);
-              setRevealLine(null);
-              document.querySelector<HTMLCanvasElement>("canvas.codemap-canvas")?.focus();
-            }}
-          />
-          <ZoomHud
-            snapshot={snapshot}
-            onZoomIn={zoomIn}
-            onZoomOut={zoomOut}
-            onRecenter={recenter}
-          />
-          <Minimap layout={layout} snapshot={snapshot} onNavigate={navigate} />
+          <Suspense fallback={null}>
+            <CodeOverlay
+              engine={engine}
+              dataset={dataset}
+              selection={selection}
+              activatedId={activatedId}
+              readingLine={
+                revealLine && revealLine.fileId === selection?.id ? revealLine.line : null
+              }
+              panelOpen={panelOpen}
+              onCloseReading={() => {
+                // Keep the selection and breadcrumb; only the card closes.
+                setActivatedId(null);
+                setRevealLine(null);
+                document.querySelector<HTMLCanvasElement>("canvas.codemap-canvas")?.focus();
+              }}
+            />
+          </Suspense>
+          {hudVisible ? (
+            <ZoomHud
+              snapshot={snapshot}
+              onZoomIn={zoomIn}
+              onZoomOut={zoomOut}
+              onRecenter={recenter}
+              zoomSpeed={zoomSpeed}
+              onZoomSpeedChange={(value) => setZoomSpeed(sanitizeZoomSpeed(value))}
+              panSpeed={panSpeed}
+              onPanSpeedChange={(value) => setPanSpeed(sanitizePanSpeed(value))}
+              scrollMode={scrollMode}
+              onOpenSettings={() => setSettingsOpen(true)}
+              onHide={() => setHudVisible(false)}
+            />
+          ) : (
+            <button
+              type="button"
+              className={styles.overlayRestore}
+              onClick={() => setHudVisible(true)}
+              title="Afficher le HUD de zoom (H)"
+            >
+              <SlidersIcon size={14} />
+              HUD
+            </button>
+          )}
+          {minimapVisible ? (
+            <Minimap
+              layout={layout}
+              snapshot={snapshot}
+              onNavigate={navigate}
+              onHide={() => setMinimapVisible(false)}
+            />
+          ) : (
+            <button
+              type="button"
+              className={styles.overlayRestore + " " + styles.overlayRestoreRight}
+              onClick={() => setMinimapVisible(true)}
+              title="Afficher la mini-carte (M)"
+            >
+              <GridIcon size={14} />
+              Mini-carte
+            </button>
+          )}
           <div className={styles.mapBadge}>
             <span
               className={styles.badgeDot + " " + (mode === "project" ? styles.badgeDotReal : "")}
@@ -585,6 +914,36 @@ export function App(): ReactNode {
           }}
         />
       </div>
+
+      <ShortcutsDialog
+        open={shortcutsOpen}
+        scrollMode={scrollMode}
+        onClose={() => setShortcutsOpen(false)}
+      />
+
+      <SettingsDialog
+        open={settingsOpen}
+        zoomSpeed={zoomSpeed}
+        panSpeed={panSpeed}
+        scrollMode={scrollMode}
+        hudVisible={hudVisible}
+        minimapVisible={minimapVisible}
+        onHudVisibleChange={setHudVisible}
+        onMinimapVisibleChange={setMinimapVisible}
+        onZoomSpeedChange={(value) => setZoomSpeed(sanitizeZoomSpeed(value))}
+        onPanSpeedChange={(value) => setPanSpeed(sanitizePanSpeed(value))}
+        onScrollModeChange={(value) => setScrollMode(sanitizeScrollMode(value))}
+        onReset={resetInteraction}
+        onClose={() => setSettingsOpen(false)}
+      />
+
+      <CommandPalette
+        open={commandOpen}
+        dataset={currentDataset}
+        actions={paletteActions}
+        onOpenNode={(id) => navigateToNode(id)}
+        onClose={() => setCommandOpen(false)}
+      />
 
       <ProjectDialog
         open={projectDialogOpen}

@@ -41,7 +41,7 @@ Camera (x, y, zoom, viewport)
 ### canvas/camera/
 
 - **Camera.ts** : projection monde ↔ écran, pan, zoom ancré, cadrage, zoom minimal/maximal. Aucune dépendance à PixiJS ou au DOM.
-- **CameraController.ts** : adaptateur des événements pointeur/molette/pincement. Il ne dessine rien et ne connaît pas les éléments de la carte.
+- **CameraController.ts** : adaptateur des événements pointeur/molette/pincement. Il ne dessine rien et ne connaît pas les éléments de la carte. Le défilement à deux doigts déplace ou zoome selon la préférence ; les gestes Safari (`gesturechange`) et le pincement Chromium (`ctrl+wheel`) sont pris en charge.
 - **CameraAnimation.ts** : interpolation ease-out utilisée par recentrage, double-clic et boutons de zoom.
 
 Convention : x et y représentent le centre du monde visible, zoom le nombre de pixels écran par unité monde. panByScreen(dx, dy) déplace le contenu de (dx, dy) pixels.
@@ -230,7 +230,7 @@ backend/
       content.go          lecture UTF-8, binaires, troncature
       search.go           nom/chemin, extension
       tokens.go           sélection native à usage unique
-      picker_*.go         dialogues Windows/Linux
+      picker_*.go         dialogues Windows/Linux/macOS
     realtime/             hub WebSocket
     store/                SQLite préférences + projets
     watcher/              fsnotify récursif avec exclusions

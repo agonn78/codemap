@@ -78,8 +78,19 @@ chmod +x codemap
 
 Le serveur n'écoute que sur la loopback. Le navigateur s'ouvre sur
 `http://127.0.0.1:8080`. Aucun paquet système supplémentaire n'est requis pour
-le binaire ; le sélecteur de dossier natif utilise `zenity` ou `kdialog` s'ils
-sont présents, sinon utiliser `--root`.
+le binaire ; le sélecteur de dossier natif utilise PowerShell/WinForms sous
+Windows, `zenity` ou `kdialog` sous Linux, et AppleScript (`osascript`) sous
+macOS. S'il n'est pas disponible, utiliser `--root`.
+
+### Installation comme application (PWA)
+
+Ouvrir `http://127.0.0.1:8080` une fois le binaire lancé :
+
+- **Safari** : Partager → **Ajouter au Dock** ;
+- **Chrome** : icône d'installation dans la barre d'adresse.
+
+Le service worker met en cache l'interface ; le backend local reste nécessaire
+pour scanner un dossier. Aucun installeur signé ni DMG n'est produit.
 
 ## Options utiles
 

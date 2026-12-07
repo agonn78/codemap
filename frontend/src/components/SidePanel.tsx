@@ -9,6 +9,8 @@ import type {
 import type { LayoutResult } from "../types/layout";
 import { fileKindCss, FILE_KIND_LABELS } from "../canvas/renderer/theme";
 import { formatBytes, formatNumber } from "../utils/format";
+import { ALT_LABEL, MOD_LABEL, REVEAL_LABEL, SHIFT_LABEL } from "../utils/platform";
+import { revealFile } from "../services/api";
 import { CloseIcon, FileIcon, FolderIcon, TargetIcon } from "./icons";
 import { CodeIntelPanel } from "./CodeIntelPanel";
 const MetadataView = lazy(() =>
@@ -187,11 +189,18 @@ export function SidePanel(props: SidePanelProps): ReactNode {
             <KeyRow keys="Molette" action="Zoomer sous le curseur" />
             <KeyRow keys="Double-clic" action="Ouvrir la lecture" />
             <KeyRow keys="F" action="Recentrer la carte" />
-            <KeyRow keys="Alt+← / →" action="Vue précédente / suivante" />
-            <KeyRow keys="Ctrl+F" action="Rechercher dans le fichier" />
+            <KeyRow keys={ALT_LABEL + "+← / →"} action="Vue précédente / suivante" />
+            <KeyRow keys={MOD_LABEL + "+[ / ]"} action="Vue précédente / suivante" />
+            <KeyRow keys={MOD_LABEL + "+F"} action="Rechercher dans le fichier" />
+            <KeyRow keys={MOD_LABEL + "+G"} action="Résultat suivant" />
+            <KeyRow keys={SHIFT_LABEL + "+" + MOD_LABEL + "+G"} action="Résultat précédent" />
+            <KeyRow keys={MOD_LABEL + "+K"} action="Palette de commandes" />
+            <KeyRow keys="H / M" action="Masquer ou afficher HUD / mini-carte" />
+            <KeyRow keys="?" action="Afficher les raccourcis" />
             <KeyRow keys="Échap" action="Fermer la lecture" />
-            <KeyRow keys="+ / −" action="Zoom avant / arrière" />
-            <KeyRow keys="Flèches" action="Déplacement fin" />
+            <KeyRow keys="+ / − · Page↑↓" action="Zoom avant / arrière" />
+            <KeyRow keys="Flèches / WASD" action="Déplacer la caméra" />
+            <KeyRow keys="Maj + direction" action="Déplacement rapide" />
             <KeyRow keys="Échap" action="Désélectionner" />
           </div>
         </section>
@@ -212,6 +221,13 @@ function SelectedDetails(props: {
 }): ReactNode {
   const isFolder = props.node.type === "folder";
   const [copied, setCopied] = useState(false);
+  const [revealState, setRevealState] = useState<"idle" | "busy" | "error">("idle");
+  const reveal = (): void => {
+    setRevealState("busy");
+    revealFile(props.node.id)
+      .then(() => setRevealState("idle"))
+      .catch(() => setRevealState("error"));
+  };
   const copyPath = (): void => {
     void navigator.clipboard
       ?.writeText(props.node.path)
@@ -275,10 +291,25 @@ function SelectedDetails(props: {
           <TargetIcon size={13} />
           Cadrer
         </button>
+        {props.node.type === "file" && props.project ? (
+          <button
+            type="button"
+            className={styles.actionButton}
+            onClick={reveal}
+            disabled={revealState === "busy"}
+            title={REVEAL_LABEL}
+          >
+            <FolderIcon size={13} />
+            {revealState === "busy" ? "Ouverture…" : "Révéler"}
+          </button>
+        ) : null}
         <button type="button" className={styles.ghostButton} onClick={props.onClear}>
           Désélectionner
         </button>
       </div>
+      {revealState === "error" ? (
+        <p className={styles.revealError}>Impossible d'ouvrir le dossier dans le système.</p>
+      ) : null}
 
       {props.node.type === "file" ? (
         <>

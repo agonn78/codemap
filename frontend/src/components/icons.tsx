@@ -110,3 +110,21 @@ export function DatabaseIcon(props: IconProps) {
     </Base>
   );
 }
+export function SlidersIcon(props: IconProps) {
+  return (
+    <Base {...props}>
+      <path d="M4 7h9M17 7h3M4 17h3M11 17h9" />
+      <circle cx="15" cy="7" r="2" />
+      <circle cx="9" cy="17" r="2" />
+    </Base>
+  );
+}
+
+export function KeyboardIcon(props: IconProps) {
+  return (
+    <Base {...props}>
+      <rect x="3" y="6" width="18" height="12" rx="2" />
+      <path d="M7 10h.01M10 10h.01M13 10h.01M16 10h.01M7 14h.01M10 14h.01M13 14h4" />
+    </Base>
+  );
+}

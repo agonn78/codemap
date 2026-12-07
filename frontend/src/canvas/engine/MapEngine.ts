@@ -11,6 +11,11 @@ import type { FileBox, FolderBox, LayoutResult, LayoutStrategy } from "../../typ
 import { Camera } from "../camera/Camera";
 import { CameraAnimation } from "../camera/CameraAnimation";
 import { CameraController } from "../camera/CameraController";
+import { DEFAULT_ZOOM_SPEED, sanitizeZoomSpeed } from "../camera/zoomSpeed";
+import { DEFAULT_PAN_SPEED, sanitizePanSpeed } from "../camera/panSpeed";
+import { DEFAULT_SCROLL_MODE, sanitizeScrollMode, type ScrollMode } from "../camera/scrollMode";
+import { panStepForKey } from "../camera/keyboardPan";
+import { zoomActionForKey } from "../camera/keyboardZoom";
 import { FileSpatialIndex, rectContainsPoint, rectsIntersect } from "../layout/SpatialIndex";
 import { IncrementalTreemapLayoutStrategy } from "../layout/IncrementalTreemapLayoutStrategy";
 import { LayoutCancelledError, LayoutRunner } from "../layout/LayoutRunner";
@@ -18,6 +23,7 @@ import { resolveLod } from "../lod/lod";
 import { MapRenderer } from "../renderer/MapRenderer";
 import { CANVAS_BACKGROUND } from "../renderer/theme";
 import { FpsMeter } from "./FpsMeter";
+import { IS_SAFARI } from "../../utils/platform";
 
 export interface MapEngineCallbacks {
   readonly onSnapshot: (snapshot: MapSnapshot) => void;
@@ -55,7 +61,8 @@ export interface CameraStateInput {
   readonly zoom: number;
 }
 
-const SNAPSHOT_INTERVAL_MS = 120;
+const SNAPSHOT_INTERVAL_MS = IS_SAFARI ? 200 : 120;
+const IDLE_STOP_MS = 1_200;
 
 /**
  * Owns the map lifecycle: Pixi application, camera, culling, input and HUD
@@ -68,6 +75,9 @@ export class MapEngine {
   private readonly layoutRunner: LayoutRunner;
   private readonly callbacks: MapEngineCallbacks;
   private readonly maxDevicePixelRatio: number;
+  private zoomSpeed = DEFAULT_ZOOM_SPEED;
+  private panSpeed = DEFAULT_PAN_SPEED;
+  private scrollMode: ScrollMode = DEFAULT_SCROLL_MODE;
 
   private app: Application | null = null;
   private renderer: MapRenderer | null = null;
@@ -90,6 +100,9 @@ export class MapEngine {
   private chunksVisible = 0;
   private buildMs = 0;
   private lastSnapshotAt = 0;
+  private lastRenderedAt = 0;
+  private snapshotPending = false;
+  private tickerStopped = false;
   private hoveredId: string | null = null;
   private selection: MapSelection | null = null;
   private layoutRequestId = 0;
@@ -108,7 +121,7 @@ export class MapEngine {
       fallbackStrategy,
       useWorker: options.useLayoutWorker ?? options.layoutStrategy === undefined,
     });
-    this.maxDevicePixelRatio = options.maxDevicePixelRatio ?? 2;
+    this.maxDevicePixelRatio = options.maxDevicePixelRatio ?? (IS_SAFARI ? 1.5 : 2);
   }
 
   async mount(): Promise<void> {
@@ -121,7 +134,7 @@ export class MapEngine {
         width: size.width,
         height: size.height,
         background: CANVAS_BACKGROUND,
-        antialias: true,
+        antialias: !IS_SAFARI,
         resolution: Math.min(window.devicePixelRatio || 1, this.maxDevicePixelRatio),
         autoDensity: true,
         powerPreference: "high-performance",
@@ -153,9 +166,10 @@ export class MapEngine {
     this.attachInput(app.canvas);
     this.attachResizeObserver();
     this.attachKeyboard();
+    document.addEventListener("visibilitychange", this.handleVisibility);
 
     app.ticker.add(this.tick);
-    this.dirty = true;
+    this.requestRender();
 
     const pending = this.pendingDataset;
     const pendingOptions = this.pendingOptions;
@@ -245,7 +259,7 @@ export class MapEngine {
     this.visibleFolders.length = 0;
     this.visibleFiles.length = 0;
     this.hitScratch.length = 0;
-    this.dirty = true;
+    this.requestRender();
     this.lastSnapshotAt = 0;
 
     this.callbacks.onSelection(nextSelection);
@@ -257,7 +271,7 @@ export class MapEngine {
     if (!this.layout) return null;
     const target = this.camera.computeFitTarget(this.layout.bounds, 56, 2.5);
     this.animation.start(this.camera, target, 380);
-    this.dirty = true;
+    this.requestRender();
     return target;
   }
 
@@ -269,17 +283,32 @@ export class MapEngine {
     this.zoomBy(1 / 1.6);
   }
 
+  setZoomSpeed(speed: number): void {
+    this.zoomSpeed = sanitizeZoomSpeed(speed);
+    this.controller?.setZoomSpeed(this.zoomSpeed);
+  }
+
+  setPanSpeed(speed: number): void {
+    this.panSpeed = sanitizePanSpeed(speed);
+    this.controller?.setPanSpeed(this.panSpeed);
+  }
+
+  setScrollMode(mode: ScrollMode): void {
+    this.scrollMode = sanitizeScrollMode(mode);
+    this.controller?.setScrollMode(this.scrollMode);
+  }
+
   zoomBy(factor: number, anchor?: Vec2): void {
     this.animation.cancel();
     const target = this.camera.computeZoomAtTarget(factor, anchor ?? this.viewportCenter());
     this.animation.start(this.camera, target, 160);
-    this.dirty = true;
+    this.requestRender();
   }
 
   navigateTo(worldX: number, worldY: number): CameraStateInput {
     this.animation.cancel();
     this.camera.centerOn(worldX, worldY);
-    this.dirty = true;
+    this.requestRender();
     return { x: this.camera.x, y: this.camera.y, zoom: this.camera.zoom };
   }
 
@@ -297,7 +326,7 @@ export class MapEngine {
       zoom: Math.max(fitted.zoom, box.kind === "file" ? 0.7 : 0.3),
     };
     this.animation.start(this.camera, target, 460);
-    this.dirty = true;
+    this.requestRender();
     return target;
   }
 
@@ -356,7 +385,7 @@ export class MapEngine {
     }
     this.animation.cancel();
     this.camera.setState(state);
-    this.dirty = true;
+    this.requestRender();
   }
 
   destroy(): void {
@@ -371,6 +400,7 @@ export class MapEngine {
     this.controller = null;
     this.detachKeyboard();
     this.detachInput();
+    document.removeEventListener("visibilitychange", this.handleVisibility);
 
     if (this.app) {
       this.app.ticker.remove(this.tick);
@@ -437,14 +467,42 @@ export class MapEngine {
       }
     }
 
-    if (updated || now - this.lastSnapshotAt >= 600) {
+    if (updated) {
+      this.lastRenderedAt = now;
       this.emitSnapshot(false, now);
+    } else if (
+      !this.animation.running &&
+      now - this.lastRenderedAt >= IDLE_STOP_MS
+    ) {
+      if (this.snapshotPending) this.emitSnapshot(true, now);
+      this.app.ticker.stop();
+      this.tickerStopped = true;
     }
   };
 
+  private wakeTicker(): void {
+    if (
+      this.tickerStopped &&
+      this.app &&
+      (typeof document === "undefined" || !document.hidden)
+    ) {
+      this.tickerStopped = false;
+      this.app.ticker.start();
+    }
+  }
+
+  private requestRender(): void {
+    this.dirty = true;
+    this.wakeTicker();
+  }
+
   private emitSnapshot(force: boolean, now = performance.now()): void {
     if (!this.dataset || !this.layout) return;
-    if (!force && now - this.lastSnapshotAt < SNAPSHOT_INTERVAL_MS) return;
+    if (!force && now - this.lastSnapshotAt < SNAPSHOT_INTERVAL_MS) {
+      this.snapshotPending = true;
+      return;
+    }
+    this.snapshotPending = false;
     this.lastSnapshotAt = now;
     this.callbacks.onSnapshot(this.makeSnapshot());
   }
@@ -533,14 +591,14 @@ export class MapEngine {
     this.animation.cancel();
     const target = this.camera.computeZoomAtTarget(1.9, screen);
     this.animation.start(this.camera, target, 300);
-    this.dirty = true;
+    this.requestRender();
   };
 
   private setSelection(selection: MapSelection | null): void {
     if (this.selection?.id === selection?.id) return;
     this.selection = selection;
     this.renderer?.setSelection(selection?.id ?? null);
-    this.dirty = true;
+    this.requestRender();
     this.callbacks.onSelection(selection);
   }
 
@@ -552,12 +610,15 @@ export class MapEngine {
     this.controller = new CameraController(canvas, this.camera, {
       onChange: () => {
         this.animation.cancel();
-        this.dirty = true;
+        this.requestRender();
       },
       onTap: this.handleTap,
       onDoubleTap: this.handleDoubleTap,
       onInteractionStart: () => this.animation.cancel(),
     });
+    this.controller.setZoomSpeed(this.zoomSpeed);
+    this.controller.setPanSpeed(this.panSpeed);
+    this.controller.setScrollMode(this.scrollMode);
 
     this.canvas = canvas;
     canvas.addEventListener("pointermove", this.handleHover);
@@ -576,6 +637,7 @@ export class MapEngine {
     if (this.canvas) this.canvas.style.cursor = hit ? "pointer" : "grab";
     if (this.renderer) {
       this.renderer.redrawOverlay(this.camera);
+      this.wakeTicker();
     }
   };
 
@@ -599,7 +661,7 @@ export class MapEngine {
     const size = this.hostSize();
     this.app.renderer.resize(size.width, size.height);
     this.camera.setViewport(size.width, size.height);
-    this.dirty = true;
+    this.requestRender();
   }
 
   private hostSize(): { width: number; height: number } {
@@ -613,6 +675,20 @@ export class MapEngine {
   private viewportCenter(): Vec2 {
     return { x: this.camera.width / 2, y: this.camera.height / 2 };
   }
+
+  private handleVisibility = (): void => {
+    if (!this.app) return;
+    if (document.hidden) {
+      this.app.ticker.stop();
+      this.tickerStopped = true;
+      return;
+    }
+    if (this.tickerStopped) {
+      this.tickerStopped = false;
+      this.app.ticker.start();
+    }
+    this.requestRender();
+  };
 
   private attachKeyboard(): void {
     window.addEventListener("keydown", this.handleKeyDown);
@@ -633,7 +709,8 @@ export class MapEngine {
     const target = event.target;
     if (
       target instanceof HTMLElement &&
-      (target.tagName === "INPUT" ||
+      (target.dataset.codemapKeyboard === "true" ||
+        target.tagName === "INPUT" ||
         target.tagName === "TEXTAREA" ||
         target.tagName === "SELECT" ||
         target.isContentEditable)
@@ -642,16 +719,24 @@ export class MapEngine {
     }
     if (event.metaKey || event.ctrlKey || event.altKey) return;
 
+    const pan = panStepForKey(event.code, event.shiftKey, this.panSpeed);
+    if (pan) {
+      event.preventDefault();
+      this.animation.cancel();
+      this.camera.panByScreen(pan.x, pan.y);
+      this.requestRender();
+      return;
+    }
+
+    const zoomAction = zoomActionForKey(event.key);
+    if (zoomAction) {
+      event.preventDefault();
+      if (zoomAction === "in") this.zoomIn();
+      else this.zoomOut();
+      return;
+    }
+
     switch (event.key) {
-      case "+":
-      case "=":
-        event.preventDefault();
-        this.zoomIn();
-        break;
-      case "-":
-        event.preventDefault();
-        this.zoomOut();
-        break;
       case "0":
       case "f":
       case "F":
@@ -660,30 +745,6 @@ export class MapEngine {
         break;
       case "Escape":
         this.setSelection(null);
-        break;
-      case "ArrowLeft":
-        event.preventDefault();
-        this.animation.cancel();
-        this.camera.panByScreen(90, 0);
-        this.dirty = true;
-        break;
-      case "ArrowRight":
-        event.preventDefault();
-        this.animation.cancel();
-        this.camera.panByScreen(-90, 0);
-        this.dirty = true;
-        break;
-      case "ArrowUp":
-        event.preventDefault();
-        this.animation.cancel();
-        this.camera.panByScreen(0, 90);
-        this.dirty = true;
-        break;
-      case "ArrowDown":
-        event.preventDefault();
-        this.animation.cancel();
-        this.camera.panByScreen(0, -90);
-        this.dirty = true;
         break;
       default:
         break;

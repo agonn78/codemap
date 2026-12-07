@@ -17,9 +17,14 @@ const camera: ViewportCamera = {
 };
 
 describe("code LOD", () => {
-  it("hides tiles that are too small to read", () => {
-    expect(planCodeSurface(120, 30)).toBeNull();
-    expect(planCodeSurface(40, 200)).toBeNull();
+  it("falls back to micro previews for tiny tiles", () => {
+    const micro = planCodeSurface(120, 30);
+    expect(micro?.compact).toBe(true);
+    expect(micro?.headerHeight).toBe(0);
+    expect(micro?.fontSize).toBeGreaterThanOrEqual(5);
+    expect(micro?.maxLines).toBeGreaterThanOrEqual(1);
+    expect(planCodeSurface(40, 200)?.compact).toBe(true);
+    expect(planCodeSurface(10, 8)).toBeNull();
   });
 
   it("grows from snippet to lines to read", () => {

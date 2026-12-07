@@ -505,13 +505,23 @@ export class CodeOverlayController {
     plan: CodeSurfacePlan,
     height: number,
   ): void {
-    const planKey = plan.mode + "|" + plan.fontSize + "|" + plan.lineNumbers;
+    const planKey =
+      plan.mode +
+      "|" +
+      plan.fontSize +
+      "|" +
+      plan.lineNumbers +
+      "|" +
+      plan.headerHeight +
+      "|" +
+      (plan.compact === true ? "compact" : "normal");
     const planChanged = surface.planKey !== planKey;
     if (planChanged) {
       surface.planKey = planKey;
       surface.el.style.setProperty("--code-font", plan.fontSize + "px");
       surface.el.style.setProperty("--code-line", plan.lineHeight + "px");
       surface.el.style.setProperty("--head-height", plan.headerHeight + "px");
+      surface.el.dataset.compact = plan.compact === true ? "true" : "false";
     }
     if (surface.fileId !== node.id) {
       surface.fileId = node.id;

@@ -16,7 +16,7 @@
 - [x] Exclusions par défaut et personnalisées persistées.
 - [x] Sécurité des chemins, symlinks, traversées et remplacements de fichiers.
 - [x] API v1 typée : projets, arbre paginé, fichiers, contenu, recherche, refresh.
-- [x] Sélecteur natif Windows/Linux + jetons à usage unique, pas de chemin navigateur.
+- [x] Sélecteur natif Windows/Linux/macOS + jetons à usage unique, pas de chemin navigateur.
 - [x] Contenu UTF-8 dans CodeMirror 6, numéros de ligne, recherche, binaires, gros fichiers par blocs.
 - [x] Recherche nom/chemin avec filtre d'extension et cadrage caméra.
 - [x] fsnotify groupé, mise à jour de métadonnées sans rechargement, réconciliation.

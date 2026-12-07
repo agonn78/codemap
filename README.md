@@ -21,9 +21,12 @@ les rectangles de la carte**, avec une surface de lecture CodeMirror intégrée.
 - **Recherche** : par nom et chemin, ou dans le contenu indexé (tokens, phrase, regex), extraits et navigation à la ligne.
 - **Intelligence de code** : symboles et imports par fichier, recherche de symboles, mini-graphe de dépendances ; AST Go exact, analyse lexicale déclarée pour les autres langages.
 - **Très grandes cartes** : 100 000 à 500 000 fichiers, layout incrémental stable, calcul en Web Worker, rendu différentiel.
-- **Code dans la carte** : snippets colorés par langage dès que la tuile est lisible, numéros de ligne au zoom, surface de lecture CodeMirror avec défilement vertical/horizontal, recherche dans le fichier et agrandissement. Un double-clic ouvre la lecture ; fermer la carte conserve la sélection.
-- **Navigation** : fil d'Ariane cliquable, historique précédent/suivant (Alt+←/→), accueil, restauration de caméra par projet.
-- **Confort** : panneau de diagnostics replié, dépendances résolues cliquables, chemin copiable, compteurs de symboles/imports plafonnés.
+- **Code dans la carte** : snippets colorés par langage dès que la tuile est lisible, numéros de ligne au zoom, et **micro-aperçus** (1 à 4 lignes à 5–6 px) sur les tuiles trop petites pour un snippet normal. Surface de lecture CodeMirror avec défilement vertical/horizontal, recherche dans le fichier et agrandissement. Un double-clic ouvre la lecture ; fermer la carte conserve la sélection.
+- **Navigation** : fil d'Ariane cliquable, historique précédent/suivant (Alt+←/→ ou ⌘[ / ⌘]), déplacement clavier (flèches ou WASD/ZQSD, Maj pour accélérer), zoom clavier (+/− ou Page↑/↓), accueil, restauration de caméra par projet.
+- **macOS et trackpad** : deux doigts déplacent la carte, le pincement zoome ; comportement réglable, gestes Safari pris en charge. Mini-carte utilisable au clavier.
+- **Raccourcis et découverte** : ⌘F recherche, ⌘G résultat suivant, ⌘K palette de commandes, `?` affiche l'aide des raccourcis, Entrée lit le fichier sélectionné.
+- **Application installable** : manifeste PWA et service worker ; ajout au Dock macOS depuis Safari ou Chrome.
+- **Confort** : panneau de diagnostics replié, dépendances résolues cliquables, chemin copiable, « Révéler dans le Finder », compteurs de symboles/imports plafonnés, vitesses de zoom et de déplacement réglables (25–400 %), persistées, réinitialisables. Le **HUD de zoom** et la **mini-carte** se masquent avec les boutons dédiés ou `H` / `M`, et leur visibilité est persistée.
 - **Temps réel** : fsnotify ; une modification de fichier met à jour les métadonnées sans reconstruire la carte, une création/suppression déclenche une réconciliation ciblée et un rafraîchissement de l'arbre.
 - **Persistance SQLite** : dernier projet, projets récents, exclusions, caméra, zoom, panneau.
 - **Distribution unique** : frontend compilé embarqué dans le binaire Go via embed.FS ; un seul exécutable local, loopback uniquement.
@@ -100,10 +103,22 @@ npm run dev
 
 Ouvrir <http://localhost:5173>. Vite proxifie **/api** et **/ws** vers le backend local. Le mode démo fonctionne même sans backend.
 
+### Installer comme application (PWA)
+
+Une fois le backend lancé, ouvrir <http://127.0.0.1:8080>, puis :
+
+- **Safari** : Partager → **Ajouter au Dock** ;
+- **Chrome** : icône d'installation dans la barre d'adresse.
+
+L'application s'ouvre alors dans une fenêtre autonome, avec son icône. Le service
+worker met en cache l'interface ; le backend local reste nécessaire pour scanner
+un dossier.
+
 ### Sélecteur de dossier natif
 
 - **Windows** : boîte de dialogue PowerShell/WinForms.
 - **Linux** : Zenity, puis KDialog.
+- **macOS** : dialogue natif AppleScript (`choose folder`) via `osascript`.
 - Si aucun sélecteur graphique n'est disponible, lancer avec --root ou rouvrir un projet récent.
 
 L'API n'accepte jamais un chemin absolu envoyé par le navigateur : elle remet un jeton à usage unique après sélection native, et n'ouvre que ce jeton ou un identifiant de projet déjà approuvé.
@@ -140,6 +155,7 @@ Les motifs personnalisés s'ajoutent aux règles par défaut, un par ligne, depu
 | GET | /api/v1/tree | arbre paginé |
 | GET | /api/v1/files/{id} | métadonnées d'un fichier |
 | GET | /api/v1/files/{id}/content | contenu, encodage, binaires, troncature |
+| POST | /api/v1/files/{id}/reveal | révéler le fichier dans le Finder / l'Explorateur |
 | GET | /api/v1/search | recherche nom/chemin + extension |
 | POST | /api/v1/refresh | réconciliation complète |
 | PUT | /api/v1/projects/{id}/exclusions | exclusions personnalisées |
@@ -172,6 +188,7 @@ Mesures locales (Intel Core Ultra 5 125U, 31,5 Go, Windows 11, Chrome 158) :
 - projet réel **codemap** (114 fichiers, 35 dossiers) : scan ~5–9 ms, ouverture instantanée ;
 - grand dossier réel (**37 992 fichiers**, 4 066 dossiers, 2,2 Go) : scan **~715 ms**, page de 2 000 nœuds ~488 ms, recherche ~30 ms ;
 - contenu : blocs de 256 Kio, plafond de 4 Mio côté interface (512 Kio maximum par requête API), CodeMirror chargé à la demande.
+- **Safari** : rendu WebGL sans MSAA, résolution plafonnée à 1,5×, `backdrop-filter` désactivé sur les panneaux, ticker arrêté après 1,2 s d'inactivité et snapshots React limités. À valider sur Safari physique.
 
 Détails, limites et méthodologie : [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
@@ -179,8 +196,9 @@ Détails, limites et méthodologie : [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
 - **500 000 fichiers** reste expérimental ; les mesures de mémoire après la
   réduction finale des surfaces ne sont pas rejouées.
-- **macOS** : le sélecteur de dossier natif n'est pas implémenté ; utiliser
-  `--root` ou un projet récent. Aucun binaire macOS n'est publié (non notarié).
+- **macOS** : le sélecteur natif s'appuie sur `osascript` et nécessite une
+  session graphique ; sinon, utiliser `--root` ou un projet récent. Aucun
+  binaire macOS n'est publié (non notarié).
 - **Linux ARM64, macOS ARM64/AMD64** : compilés en CI mais non exécutés sur un
   runner natif, donc non publiés.
 - Binaires **non signés** : SmartScreen peut demander une confirmation ; pas de

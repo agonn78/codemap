@@ -26,6 +26,15 @@ func TestEmbeddedFrontendFallback(t *testing.T) {
 		t.Fatalf("unexpected index: %s", body[:n])
 	}
 
+	response, err = http.Get(server.URL + "/manifest.webmanifest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	if got := response.Header.Get("Content-Type"); !strings.HasPrefix(got, "application/manifest+json") {
+		t.Fatalf("manifest content type: %q", got)
+	}
+
 	response, err = http.Get(server.URL + "/projects/anything")
 	if err != nil {
 		t.Fatal(err)

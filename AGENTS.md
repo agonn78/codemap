@@ -146,7 +146,8 @@ codemap/
 page), refresh, exclusions et événements WebSocket. `MapCanvas` monte
 `MapEngine` une seule fois et transmet les datasets suivants. `CodeOverlay`
 monte la couche DOM impérative. Les composants React ne dessinent jamais PixiJS ;
-les snapshots HUD sont throttlés (≈120 ms) et le canvas reste au ticker.
+les snapshots HUD sont throttlés (120 ms, 200 ms sous Safari) et le ticker
+  PixiJS s'arrête après 1,2 s de repos.
 
 ### 3.4 Moteur PixiJS
 
@@ -157,7 +158,9 @@ les snapshots HUD sont throttlés (≈120 ms) et le canvas reste au ticker.
   de `Text` avec anti-collision ; overlay sélection/survol.
 - Mini-carte : canvas 2D indépendant, clic/glisser pour recentrer.
 - Rendu seulement si la caméra, la sélection, le survol ou la taille changent
-  (dirty flag). Pas d'allocation par frame dans le chemin chaud.
+  (dirty flag). Pas d'allocation par frame dans le chemin chaud. Le ticker est
+  arrêté après 1,2 s d'inactivité ; Safari utilise une résolution 1,5×, sans
+  MSAA ni `backdrop-filter` sur les panneaux.
 
 ### 3.5 Caméra, treemap et index spatial
 
@@ -180,7 +183,8 @@ Deux LOD complémentaires :
 - **Carte** (`lod.ts`) : `far` < 0,22 (fichiers masqués, dossiers profondeur 1),
   `mid` 0,22–0,68 (tuiles sans labels), `near` ≥ 0,68 (tuiles + labels).
 - **Code** (`codeLod.ts`) : décision par taille écran, pas seulement par zoom.
-  `< 96 × 34 px` : rien ; `snippet` ; `lines` ; `read` pour une tuile sélectionnée
+  `< 24 × 10 px` : rien ; `micro` dès 24 × 10 px (1 à 4 lignes à 5–6 px, sans
+  en-tête) ; `snippet` ; `lines` ; `read` pour une tuile sélectionnée
   ≥ 460 × 300 px ou un double-clic explicite.
 
 ### 3.7 Code inline et lecture
@@ -192,7 +196,8 @@ Deux LOD complémentaires :
 - Aperçus : 48 lignes, batch de 24 identifiants, 96 Kio/fichier, 1,5 Mio au
   total ; caches 240 prévisualisations et 200 surlignages.
 - `ReadingSurface` : **une seule instance CodeMirror** pour le fichier
-  sélectionné/activé. Lecture seule, numéros de ligne, recherche `Ctrl+F`,
+  sélectionné/activé. Lecture seule, numéros de ligne, recherche `⌘F` (Ctrl+F
+hors macOS),
   bouton d'agrandissement, thème sombre, fermeture sans perdre la sélection.
 - Lecture par blocs de **256 Kio**, plafond **4 Mio** par fichier. Le contenu
   binaire ou non UTF-8 n'est jamais rendu.
@@ -261,12 +266,22 @@ commit `c8e9960`. Re-vérifier avant de s'appuyer sur ce tableau.
 - Recherche nom/chemin (backend et démo) et recherche de contenu FTS5.
 - Symboles/imports Go AST et fournisseurs lexicaux, résolution best-effort,
   graphe borné, panneau d'intelligence.
-- Fil d'Ariane, historique Alt+←/→, bouton Lire, restauration caméra.
+- Fil d'Ariane, historique Alt+←/→ et ⌘[ / ⌘], déplacement clavier
+  (flèches/WASD, Maj rapide), zoom clavier (+/−, Page↑↓), bouton Lire,
+  restauration caméra.
+- Trackpad macOS : défilement à deux doigts en déplacement (réglable), pincement
+  et gestes Safari en zoom, vitesses réglables et persistées.
+- Raccourcis ⌘F/⌘G/⌘K, aide `?`, palette de commandes, Entrée pour lire,
+  piège de focus des dialogues et mini-carte navigable au clavier.
+- PWA installable (manifeste, icônes, service worker) et « Révéler dans le
+  Finder » via une route backend dédiée.
 - Persistance SQLite des projets, exclusions, préférences, caméra.
+- Sélecteur de dossier natif Windows/Linux/macOS (PowerShell, Zenity/KDialog,
+  AppleScript `osascript`), jetons à usage unique.
 - Watcher fsnotify batché, mises à jour de métadonnées et réconciliation.
 - UI embarquée `embed.FS`, serveur loopback, en-têtes de sécurité.
 - CI GitHub Actions verte (3 OS, 5 compilations), chaîne Release prête mais aucun tag publié, scripts de build portables.
-- Tests backend, tests frontend (64 passed, 1 stress skipped au dernier run),
+- Tests backend, tests frontend (82 passed, 1 stress skipped au dernier run),
   `go vet`.
 
 ### Implémenté mais partiellement validé
@@ -275,6 +290,8 @@ commit `c8e9960`. Re-vérifier avant de s'appuyer sur ce tableau.
   finale à 18 surfaces, non re-mesuré depuis.
 - **Runtime Linux/macOS** : tests et builds CI verts, mais l'interface native
   n'a pas été validée manuellement sur ces OS dans l'environnement de référence.
+- **Gestes Safari et PWA** : le pincement WebKit et l'installation au Dock sont
+  implémentés, mais restent à valider sur Safari physique.
 - **Recherche de contenu** : mesurée sur quatre projets réels ; Python/athena
   ~85 ms sur une requête large, dépend du volume indexé.
 - **Watcher** : dépend du système (inotify/kqueue/ReadDirectoryChangesW) ; les
@@ -291,14 +308,12 @@ commit `c8e9960`. Re-vérifier avant de s'appuyer sur ce tableau.
 - **Mission 010 Git Intelligence** : uniquement un design
   (`docs/GIT_INTEGRATION_DESIGN.md`) ; aucun package `gitinfo`, aucune route
   `/api/v1/git`, aucun rendu Git sur la carte.
-- Sélecteur de dossier natif **macOS** : `picker_other.go` renvoie une erreur ;
-  utiliser `--root` ou un projet récent.
 - Installeurs natifs signés (MSI/NSIS, deb/rpm, AppImage, DMG) : recettes
   documentées, non produits.
 - Édition de code, annotations, favoris, export PNG/SVG, liens locaux.
 - Authentification, multi-utilisateur, plugins, synchronisation cloud.
-- Piège de focus complet du dialogue projet, navigation clavier de la mini-carte,
-  keymap CodeMirror complète (flèches/PageUp), accessibilité clavier totale.
+- Keymap CodeMirror complète (flèches/PageUp) et accessibilité clavier totale
+  (VoiceOver, contrastes).
 
 ### Problèmes connus vérifiés
 
@@ -308,8 +323,7 @@ commit `c8e9960`. Re-vérifier avant de s'appuyer sur ce tableau.
 | CSP avec `'unsafe-eval'` requis par PixiJS | `backend/internal/httpapi/server.go` |
 | Barre supérieure dense < 680 px | `TopBar.module.css` |
 | Recherche masquée < 760 px | `SearchBar.module.css` |
-| Pas de piège de focus dans `ProjectDialog` (seulement Échap) | `ProjectDialog.tsx` |
-| Mini-carte non focalisable au clavier | `Minimap.tsx` |
+
 | CodeMirror sans `defaultKeymap` (flèches/PageUp) | `readingSurface.ts` |
 | Graphe de dépendances construit tout le projet par requête | `DependencyGraph` → `AllImports` |
 | Aucun tag Git : chaîne Release prête, archives CI hashées | `ci.yml`, `release.yml`, `git tag` vide |

@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useDialogFocus } from "../hooks/useDialogFocus";
 import type { ProjectLoadProgress, ProjectRef, ProjectSummary } from "../types";
 import { formatBytes, formatNumber } from "../utils/format";
 import { CloseIcon, FolderIcon, TargetIcon } from "./icons";
@@ -20,19 +21,12 @@ export interface ProjectDialogProps {
 
 export function ProjectDialog(props: ProjectDialogProps): ReactNode {
   const [exclusions, setExclusions] = useState("");
+  const dialogRef = useRef<HTMLElement | null>(null);
+  useDialogFocus(props.open, dialogRef, props.onClose);
 
   useEffect(() => {
     setExclusions((props.activeProject?.exclusions ?? []).join("\n"));
   }, [props.activeProject?.id, props.activeProject?.exclusions]);
-
-  useEffect(() => {
-    if (!props.open) return;
-    const onKey = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") props.onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [props.open, props.onClose]);
 
   const parsed = useMemo(
     () => exclusions.split(/\r?\n|,/).map((value) => value.trim()).filter(Boolean),
@@ -49,7 +43,13 @@ export function ProjectDialog(props: ProjectDialogProps): ReactNode {
         if (event.target === event.currentTarget) props.onClose();
       }}
     >
-      <section className={styles.dialog} role="dialog" aria-modal="true" aria-labelledby="project-dialog-title">
+      <section
+        ref={dialogRef}
+        className={styles.dialog}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="project-dialog-title"
+      >
         <header className={styles.header}>
           <div>
             <span className={styles.eyebrow}>Espace de travail</span>
@@ -62,7 +62,13 @@ export function ProjectDialog(props: ProjectDialogProps): ReactNode {
 
         <div className={styles.body}>
           <div className={styles.openRow}>
-            <button type="button" className={styles.primary} onClick={props.onPick} disabled={Boolean(props.loading)}>
+            <button
+              type="button"
+              className={styles.primary}
+              onClick={props.onPick}
+              disabled={Boolean(props.loading)}
+              data-autofocus
+            >
               <FolderIcon size={15} />
               {props.loading ? "Traitement…" : "Choisir un dossier…"}
             </button>

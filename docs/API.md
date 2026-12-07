@@ -71,7 +71,7 @@ Retourne les 20 projets récents et le projet actif.
 
 ### POST /api/v1/projects/pick
 
-Lance le sélecteur natif (Windows PowerShell/WinForms, Linux Zenity/KDialog). La requête peut rester ouverte le temps du dialogue.
+Lance le sélecteur natif (Windows PowerShell/WinForms, Linux Zenity/KDialog, macOS AppleScript). La requête peut rester ouverte le temps du dialogue.
 
 ~~~json
 {
@@ -326,6 +326,19 @@ UTF-8. Les fichiers binaires renvoient `binary: true` sans contenu. Le mode
 lecture utilise `GET /api/v1/files/{id}/content` par blocs de 256 Kio.
 
 ## Intelligence de code
+
+### POST /api/v1/files/{id}/reveal
+
+Ouvre le fichier sélectionné dans le gestionnaire de fichiers du système, sans
+modifier le projet. Le chemin est résolu et validé côté backend à partir de
+l'identifiant opaque.
+
+- **macOS** : `open -R` (Finder) ;
+- **Windows** : Explorateur avec `/select,` ;
+- **Linux** : `xdg-open` sur le dossier parent.
+
+Réponse : **204 No Content**. Erreurs : 404 si le fichier n'existe plus, 409
+sans projet actif, 501 si l'action n'est pas disponible sur la plateforme.
 
 ### GET /api/v1/files/{id}/symbols
 

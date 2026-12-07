@@ -212,7 +212,7 @@ Le scan reste synchrone, mais il est rapide sur un volume de 38 000 fichiers. Le
 4. Une modification de fichier met à jour les métadonnées, mais le poids du fichier dans le treemap n'est pas recalculé avant une réconciliation structurelle.
 5. Le contenu est limité à 4 Mio dans l'interface ; au-delà, CodeMap l'indique explicitement.
 6. La coloration Terraform est générique (pas de mode dédié).
-7. Le sélecteur natif Linux exige Zenity ou KDialog.
+7. Les sélecteurs natifs dépendent de l'environnement : Zenity/KDialog sous Linux, `osascript` sous macOS.
 8. La recherche est limitée aux noms et chemins.
 9. Les hard links ne sont pas détectés comme sortant de la racine ; les symlinks le sont.
 
@@ -351,6 +351,19 @@ développement.
   suppression des documents obsolètes quand un fichier devient binaire/trop gros.
 - Worker de layout : cache libéré au changement de projet (`layout.reset`).
 - Pixi : purge des clés de textures de labels libérées.
+
+### Safari et charge au repos
+
+- Le ticker PixiJS est arrêté après **1,2 s** sans interaction ; toute entrée
+  (pointeur, molette, clavier, sélection, redimensionnement) le relance.
+- Les snapshots React ne sont plus émis toutes les 600 ms au repos : seulement
+  après un rendu ou une dernière image en attente. L'intervalle passe à 200 ms
+  sous Safari.
+- Safari : `antialias` désactivé (rectangles alignés sur la grille), résolution
+  plafonnée à **1,5×** au lieu de 2×, et `backdrop-filter` remplacé par des
+  fonds opaques sur le HUD, la mini-carte, la navigation et les résultats.
+- Ces réglages n'ont pas encore été mesurés sur un Safari physique ; le profil
+  Chromium au repos ne montre plus de travail de rendu continu.
 
 ### Projets réels (backend isolé, index prêt)
 

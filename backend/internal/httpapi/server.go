@@ -88,6 +88,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/search/content", s.handleContentSearch)
 	mux.HandleFunc("GET /api/v1/files/{id}/symbols", s.handleFileSymbols)
 	mux.HandleFunc("GET /api/v1/files/{id}/dependencies", s.handleFileDependencies)
+	mux.HandleFunc("POST /api/v1/files/{id}/reveal", s.handleRevealFile)
 	mux.HandleFunc("GET /api/v1/symbols", s.handleSymbolSearch)
 	mux.HandleFunc("GET /api/v1/graph/dependencies", s.handleDependencyGraph)
 	mux.HandleFunc("GET /api/v1/index/status", s.handleIndexStatus)
@@ -318,6 +319,16 @@ func (s *Server) handleFileContent(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, content)
 }
 
+func (s *Server) handleRevealFile(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	if err := s.projects.RevealFile(ctx, r.PathValue("id")); err != nil {
+		writeProjectError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("scope") == "content" {
 		s.contentSearch(w, r)
@@ -537,6 +548,8 @@ func writeProjectError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusForbidden, "token expiré ou invalide")
 	case errors.Is(err, project.ErrSearch):
 		writeError(w, http.StatusServiceUnavailable, "index de recherche indisponible")
+	case errors.Is(err, project.ErrUnsupported):
+		writeError(w, http.StatusNotImplemented, "action non disponible sur cette plateforme")
 	case errors.Is(err, project.ErrInvalid):
 		writeError(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, project.ErrTooLarge):

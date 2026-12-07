@@ -25,10 +25,30 @@
   color: #657386;
 }
 
+.headRight {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .ratio {
   font-family: var(--mono);
   letter-spacing: 0;
   color: #8391a5;
+}
+
+.hide {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  color: #657386;
+  border-radius: 3px;
+}
+
+.hide:hover {
+  color: #d8e1ed;
+  background: #17212d;
 }
 
 .canvas {
@@ -45,4 +65,12 @@
   .wrap {
     display: none;
   }
+}
+.canvas:focus-visible {
+  outline: 2px solid #5d87c5;
+  outline-offset: 2px;
+}
+:global(html[data-browser="safari"]) .wrap {
+  background: #0c1117;
+  backdrop-filter: none;
 }

@@ -7,6 +7,7 @@ import {
   searchKeymap,
 } from "@codemirror/search";
 import { syntaxHighlighting } from "@codemirror/language";
+import { MOD_LABEL } from "../../utils/platform";
 import type { FileNode } from "../../types";
 import { languageExtension } from "./languages";
 import { editorTheme } from "./editorTheme";
@@ -64,7 +65,7 @@ export class ReadingSurface {
     searchButton.type = "button";
     searchButton.className = css("expand");
     searchButton.textContent = "⌕";
-    searchButton.title = "Rechercher dans le fichier (Ctrl+F)";
+    searchButton.title = "Rechercher dans le fichier (" + MOD_LABEL + "+F)";
     searchButton.setAttribute("aria-label", "Rechercher dans le fichier");
     searchButton.addEventListener("click", (event) => {
       event.stopPropagation();

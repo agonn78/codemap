@@ -33,6 +33,12 @@ func Handler() http.Handler {
 				if strings.HasPrefix(relative, "assets/") {
 					w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 				}
+				if relative == "sw.js" || relative == "manifest.webmanifest" {
+					w.Header().Set("Cache-Control", "no-cache")
+				}
+				if strings.HasSuffix(relative, ".webmanifest") {
+					w.Header().Set("Content-Type", "application/manifest+json")
+				}
 				fileServer.ServeHTTP(w, r)
 				return
 			}

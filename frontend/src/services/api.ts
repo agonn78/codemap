@@ -106,6 +106,27 @@ export function openProject(token?: string, projectId?: string): Promise<OpenPro
   );
 }
 
+export async function revealFile(fileId: string): Promise<void> {
+  let response: Response;
+  try {
+    response = await fetch(
+      "/api/v1/files/" + encodeURIComponent(fileId) + "/reveal",
+      { method: "POST", signal: AbortSignal.timeout(10_000) },
+    );
+  } catch {
+    throw new ApiError("Le système de fichiers ne répond pas.", 0);
+  }
+  if (response.ok) return;
+  let message = "Impossible d'ouvrir le dossier (" + response.status + ").";
+  try {
+    const body = (await response.json()) as { error?: string };
+    if (body.error) message = body.error;
+  } catch {
+    // Keep the status-based message.
+  }
+  throw new ApiError(message, response.status);
+}
+
 export function fetchTreePage(offset: number, limit = 2_000): Promise<TreePage> {
   return requestJson<TreePage>(
     "/api/v1/tree?offset=" + encodeURIComponent(String(offset)) + "&limit=" + encodeURIComponent(String(limit)),

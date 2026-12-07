@@ -8,14 +8,15 @@ import (
 )
 
 var (
-	ErrNoProject = errors.New("no active project")
-	ErrNotFound  = errors.New("not found")
-	ErrForbidden = errors.New("forbidden")
-	ErrInvalid   = errors.New("invalid request")
-	ErrSearch    = errors.New("content search unavailable")
-	ErrTooLarge  = errors.New("file too large")
-	ErrToken     = errors.New("invalid or expired token")
-	ErrScanning  = errors.New("scan already in progress")
+	ErrNoProject   = errors.New("no active project")
+	ErrNotFound    = errors.New("not found")
+	ErrForbidden   = errors.New("forbidden")
+	ErrInvalid     = errors.New("invalid request")
+	ErrSearch      = errors.New("content search unavailable")
+	ErrTooLarge    = errors.New("file too large")
+	ErrToken       = errors.New("invalid or expired token")
+	ErrScanning    = errors.New("scan already in progress")
+	ErrUnsupported = errors.New("operation unsupported on this platform")
 )
 
 type Stats struct {
