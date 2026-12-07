@@ -319,7 +319,7 @@ Deux niveaux : dossiers par défaut et motifs personnalisés.
 
 - Vite compile vers **backend/internal/webui/dist**.
 - **embed.FS** embarque le dossier ; le serveur sert les assets hashés avec cache immuable et renvoie index.html pour les routes SPA.
-- Un placeholder **.keep** permet à **go build** de fonctionner sans build frontend ; l'interface affiche alors les instructions de build.
+- Un placeholder **.keep** permet à **go build** de fonctionner sans build frontend ; l'interface affiche alors les instructions de build. En revanche, `go test ./...` échoue sur `internal/webui` (503) tant que l'interface n'a pas été compilée : lancer `npm run build` avant les tests Go.
 - Le serveur refuse toute adresse d'écoute non loopback.
 - Le mode développement Vite reste disponible et proxifie l'API.
 

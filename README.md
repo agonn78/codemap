@@ -33,7 +33,7 @@ La démonstration reste disponible via **Démo 10 000** ; le paramètre
 
 ## Démarrage
 
-Prérequis : **Node.js 22+**, **npm 10+**, **Go 1.27+**.
+Prérequis : **Node.js 22.12+**, **npm 10+**, **Go 1.27+**.
 
 ### Exécutable unique (recommandé)
 
@@ -41,7 +41,7 @@ Le build frontend écrit directement dans le dossier embarqué du backend.
 
 ~~~bash
 cd frontend
-npm install
+npm ci
 npm run build
 
 cd ../backend
@@ -78,7 +78,7 @@ go run ./cmd/codemap --open=false
 
 # Terminal 2
 cd frontend
-npm install
+npm ci
 npm run dev
 ~~~
 
@@ -136,8 +136,10 @@ Les réponses sont documentées dans [docs/API.md](docs/API.md).
 
 ~~~bash
 cd frontend
+npm ci
 npm run typecheck
 npm test
+npm run build          # interface embarquée, requise par le test Go internal/webui
 
 cd ../backend
 go vet ./...

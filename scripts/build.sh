@@ -8,6 +8,8 @@ version="${1:-}"
 if [ -z "$version" ]; then
   version="$(git -C "$root" describe --tags --always --dirty 2>/dev/null || echo 0.2.0)"
 fi
+# Keep archive/stage names filesystem-safe (tags or branch names may contain /).
+version="$(printf '%s' "$version" | tr -c 'A-Za-z0-9._-' '-')"
 
 os="$(uname -s | tr '[:upper:]' '[:lower:]')"
 case "$os" in
@@ -23,12 +25,13 @@ case "$arch" in
 esac
 
 echo "CodeMap $version ($os/$arch)"
-if [ ! -d "$root/frontend/node_modules" ]; then
-  (cd "$root/frontend" && npm ci)
-fi
+(cd "$root/frontend" && npm ci)
 (cd "$root/frontend" && npm run build)
 mkdir -p "$root/backend/internal/webui/dist"
 touch "$root/backend/internal/webui/dist/.keep"
+if [ ! -f "$root/backend/internal/webui/dist/index.html" ]; then
+  echo "warning: interface non compilée (dist/index.html absent): l'UI répondra 503" >&2
+fi
 
 mkdir -p "$root/dist"
 (cd "$root/backend" && go build -trimpath \

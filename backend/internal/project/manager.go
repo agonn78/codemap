@@ -58,13 +58,15 @@ type Manager struct {
 	tokenMu sync.Mutex
 	tokens  map[string]tokenEntry
 
-	eventsMu      sync.Mutex
-	pending       map[string]string
-	pendingRoot   string
-	eventTimer    *time.Timer
-	refreshMu     sync.Mutex
-	refreshing    bool
-	refreshQueued bool
+	eventsMu       sync.Mutex
+	pending        map[string]string
+	pendingRoot    string
+	eventTimer     *time.Timer
+	refreshMu      sync.Mutex
+	refreshing     bool
+	refreshQueued  bool
+	refreshStartMu sync.Mutex
+	refreshWG      sync.WaitGroup
 
 	closed bool
 }
@@ -141,6 +143,24 @@ func (m *Manager) Close() {
 	m.mu.Unlock()
 
 	m.cancel()
+	// Stop producers before closing shared resources: a late watcher event or
+	// refresh goroutine must not touch the index database after it is closed.
+	if activeWatcher != nil {
+		activeWatcher.Close()
+	}
+
+	m.eventsMu.Lock()
+	if m.eventTimer != nil {
+		m.eventTimer.Stop()
+		m.eventTimer = nil
+	}
+	m.pending = make(map[string]string)
+	m.eventsMu.Unlock()
+
+	m.refreshStartMu.Lock()
+	m.refreshStartMu.Unlock()
+	m.refreshWG.Wait()
+
 	m.indexMu.Lock()
 	m.indexClosed = true
 	if m.indexCancel != nil {
@@ -153,17 +173,6 @@ func (m *Manager) Close() {
 		if closeErr := m.searchIndex.Close(); closeErr != nil {
 			m.logger.Warn("close search index", "error", closeErr)
 		}
-	}
-
-	m.eventsMu.Lock()
-	if m.eventTimer != nil {
-		m.eventTimer.Stop()
-		m.eventTimer = nil
-	}
-	m.pending = make(map[string]string)
-	m.eventsMu.Unlock()
-	if activeWatcher != nil {
-		activeWatcher.Close()
 	}
 }
 
@@ -456,12 +465,13 @@ func (m *Manager) startWatcher(projectID, root string, exclusions *Exclusions) {
 
 func (m *Manager) onWatcherEvent(projectID string, event watcher.Event) {
 	m.mu.RLock()
+	closed := m.closed
 	activeID := ""
 	if m.active != nil {
 		activeID = m.active.Summary.ID
 	}
 	m.mu.RUnlock()
-	if activeID != projectID {
+	if closed || activeID != projectID {
 		return
 	}
 	m.eventsMu.Lock()
@@ -593,26 +603,36 @@ func (m *Manager) Revision() uint64 {
 }
 
 func (m *Manager) requestRefresh(projectID string) {
+	// Serialise the closed check with refreshWG.Add so Close's Wait cannot
+	// miss a refresh that starts concurrently with shutdown.
+	m.refreshStartMu.Lock()
 	m.mu.RLock()
 	closed := m.closed
 	m.mu.RUnlock()
 	if closed {
+		m.refreshStartMu.Unlock()
 		return
 	}
 	m.refreshMu.Lock()
 	if m.refreshing {
 		m.refreshQueued = true
 		m.refreshMu.Unlock()
+		m.refreshStartMu.Unlock()
 		return
 	}
 	m.refreshing = true
 	m.refreshMu.Unlock()
-	go m.refreshLoop(projectID)
+	m.refreshWG.Add(1)
+	m.refreshStartMu.Unlock()
+	go func() {
+		defer m.refreshWG.Done()
+		m.refreshLoop(projectID)
+	}()
 }
 
 func (m *Manager) refreshLoop(projectID string) {
 	for {
-		_, err := m.refreshActive(context.Background(), projectID)
+		_, err := m.refreshActive(m.ctx, projectID)
 		if err != nil {
 			m.logger.Warn("project refresh failed", "error", err)
 			m.broadcast("project.error", map[string]any{"projectId": projectID, "message": err.Error()})

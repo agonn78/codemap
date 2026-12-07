@@ -159,10 +159,17 @@ func TestValidateRelativeRejectsTraversalAndAbsolutePaths(t *testing.T) {
 			t.Fatalf("valid path rejected %q: %v", value, err)
 		}
 	}
-	invalid := []string{"", ".", "..", "../secret", "src/../../secret", "/etc/passwd", "C:/Windows/win.ini", "C:relative", "c:/tmp/x", "src\\main.go", "src//main.go", "a/./b"}
+	invalid := []string{"", ".", "..", "../secret", "src/../../secret", "/etc/passwd", "C:/Windows/win.ini", "c:/tmp/x", "src\\main.go", "src//main.go", "a/./b"}
 	for _, value := range invalid {
 		if err := ValidateRelative(value); err == nil {
 			t.Fatalf("invalid path accepted %q", value)
+		}
+	}
+	if runtime.GOOS != "windows" {
+		// A colon is a legal POSIX filename character; only drive-absolute
+		// prefixes are rejected on Unix.
+		if err := ValidateRelative("C:notes.txt"); err != nil {
+			t.Fatalf("valid POSIX name rejected %q: %v", "C:notes.txt", err)
 		}
 	}
 }
@@ -246,7 +253,12 @@ func TestContentTextBinaryLargeAndDeleted(t *testing.T) {
 	if _, err := manager.OpenPath(context.Background(), root, []string{"*.log"}); err != nil {
 		t.Fatal(err)
 	}
+	manager.mu.RLock()
 	active := manager.active
+	manager.mu.RUnlock()
+	if active == nil {
+		t.Fatal("no active snapshot")
+	}
 	content, err := manager.Content(context.Background(), active.ByPath["hello.txt"].ID, 0, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -383,7 +395,10 @@ func TestManagerOpenPersistTokensAndExclusions(t *testing.T) {
 	if refreshed.Files != 5 {
 		t.Fatalf("custom exclusions not applied: %d files", refreshed.Files)
 	}
-	if _, ok := manager.active.ByPath["src/app.ts"]; ok {
+	manager.mu.RLock()
+	_, excludedStillPresent := manager.active.ByPath["src/app.ts"]
+	manager.mu.RUnlock()
+	if excludedStillPresent {
 		t.Fatal("custom excluded file still present")
 	}
 
@@ -425,7 +440,9 @@ func TestRefreshAndMetadataUpdate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	manager.mu.RLock()
 	mainNode := manager.active.ByPath["src/main.go"]
+	manager.mu.RUnlock()
 	if mainNode == nil {
 		t.Fatal("main.go missing")
 	}
@@ -439,7 +456,10 @@ func TestRefreshAndMetadataUpdate(t *testing.T) {
 	if updated.Size != int64(len(newContent)) || updated.ID != oldID {
 		t.Fatalf("metadata not updated: %+v", updated)
 	}
-	if manager.active.Summary.TotalBytes < summary.TotalBytes {
+	manager.mu.RLock()
+	totalBytes := manager.active.Summary.TotalBytes
+	manager.mu.RUnlock()
+	if totalBytes < summary.TotalBytes {
 		t.Fatal("total bytes did not grow")
 	}
 
@@ -451,10 +471,17 @@ func TestRefreshAndMetadataUpdate(t *testing.T) {
 	if refreshed.Files != summary.Files+1 {
 		t.Fatalf("refresh files: got %d, want %d", refreshed.Files, summary.Files+1)
 	}
-	if manager.active.ByPath["src/new.ts"] == nil {
+	manager.mu.RLock()
+	newFilePresent := manager.active.ByPath["src/new.ts"] != nil
+	mainID := ""
+	if node := manager.active.ByPath["src/main.go"]; node != nil {
+		mainID = node.ID
+	}
+	manager.mu.RUnlock()
+	if !newFilePresent {
 		t.Fatal("new file not discovered")
 	}
-	if manager.active.ByPath["src/main.go"].ID != oldID {
+	if mainID != oldID {
 		t.Fatal("existing ID changed after refresh")
 	}
 }
@@ -632,7 +659,12 @@ func TestWatcherUpdatesMetadataWithoutFullRefresh(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	manager.mu.RLock()
 	node := manager.active.ByPath["watched.txt"]
+	manager.mu.RUnlock()
+	if node == nil {
+		t.Fatal("watched file missing")
+	}
 	initialRevision := manager.Revision()
 	writeFile(t, root, "watched.txt", []byte("updated content, longer"))
 	ok := waitFor(t, 6*time.Second, func() bool {

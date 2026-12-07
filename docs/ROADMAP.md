@@ -70,6 +70,13 @@
 - [x] Validation navigateur 100/1 000/20 000 lignes, binaire, lignes longues,
       redimensionnement, 100k et 500k expérimental, captures et mesures.
 
+## Mission 009.1 — rétablissement de la CI (terminée)
+
+- [x] Logs GitHub Actions analysés sur trois runs.
+- [x] Interface compilée avant les tests Go (503), chemins Windows rejetés sur tout OS, résolution de racine tolérante aux symlinks légitimes.
+- [x] Archivage corrigé (`dist/dist`), `dist/` créé, refs de PR assainies, `go vet` ajouté, checkouts sans credentials persistés.
+- [x] Rapport : `docs/MISSION_009_1_CI.md`.
+
 ## Mission 009 — qualité produit, mémoire et validation réelle (terminée)
 
 - [x] Audit multi-agents (mémoire, UX, canvas, lecteur, backend, QA).

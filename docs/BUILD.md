@@ -3,13 +3,16 @@
 ## Prérequis
 
 - Go 1.27+ (voir `backend/go.mod`).
-- Node.js 22+ et npm 10+.
-- Aucun compilateur C : SQLite utilise `modernc.org/sqlite` (pur Go), le binaire
-  reste unique et se compile en cross-compilation.
+- Node.js 22.12+ et npm 10+ (Vitest 5 l'exige).
+- Aucun compilateur C pour le binaire de production : SQLite utilise
+  `modernc.org/sqlite` (pur Go), le binaire reste unique et se compile en
+  cross-compilation.
+- `go test -race` sous Linux nécessite en revanche cgo et un compilateur C
+  (`gcc`), fourni par le runner GitHub ; ce n'est pas requis pour publier.
 
 ## Build portable
 
-Windows :
+Windows (PowerShell 7 `pwsh`, ou `powershell.exe -File` avec Windows PowerShell) :
 
 ~~~powershell
 pwsh -File scripts/build.ps1
@@ -26,11 +29,11 @@ Linux/macOS :
 
 Les scripts :
 
-1. construisent l'interface (`npm ci` si nécessaire, `npm run build`) ;
+1. construisent l'interface (`npm ci`, puis `npm run build`) ;
 2. restaurent `backend/internal/webui/dist/.keep` (Vite vide le dossier) ;
 3. compilent `backend/cmd/codemap` avec `-trimpath` et `-ldflags "-s -w -X ...Version=..."` ;
 4. produisent `dist/codemap[-.exe]` et une archive portable contenant le binaire,
-   `README.md`, `LICENSE` et `docs/BUILD.md`.
+   `README.md`, `LICENSE`, `docs/THIRD_PARTY_NOTICES.md` et `docs/BUILD.md`.
 
 L'interface est embarquée via `embed.FS` : le binaire est autonome, écoute
 uniquement sur la loopback et ne nécessite aucun serveur web externe.
@@ -39,6 +42,7 @@ uniquement sur la loopback et ne nécessite aucun serveur web externe.
 
 ~~~bash
 cd frontend && npm ci && npm run build
+touch ../backend/internal/webui/dist/.keep   # Vite supprime le placeholder
 mkdir -p ../dist
 cd ../backend && go build -o ../dist/codemap ./cmd/codemap
 ~~~
@@ -98,7 +102,7 @@ L'interface doit avoir été construite avant, car elle est embarquée.
 
 ## CI
 
-`.github/workflows/ci.yml` :
+`.github/workflows/ci.yml` (push sur `main`, pull requests et tags `v*`) :
 
 - frontend installé et testé, puis **interface compilée avant les tests Go**
   (le test d'intégration `internal/webui` exige `dist/index.html`) ;
@@ -107,6 +111,7 @@ L'interface doit avoir été construite avant, car elle est embarquée.
 - build et archives pour linux/amd64, linux/arm64, windows/amd64 et darwin/arm64,
   avec le binaire, `README.md`, `LICENSE`, `docs/THIRD_PARTY_NOTICES.md` et
   `docs/BUILD.md` ;
+- version issue de `git describe --tags --always` (tag sur un build de tag, hash sinon), identique aux scripts locaux ;
 - artefacts téléchargeables, sans publication automatique.
 
 ## Installeurs natifs (non produits ici)

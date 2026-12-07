@@ -17,19 +17,31 @@ if (-not $Version) {
     }
     if (-not $Version) { $Version = "0.2.0" }
 }
-Write-Host "CodeMap $Version"
+$arch = (& go env GOARCH).Trim()
+if ($LASTEXITCODE -ne 0 -or -not $arch) { $arch = "amd64" }
+$Version = ($Version -replace '[^A-Za-z0-9._-]', '-')
+Write-Host "CodeMap $Version ($arch)"
 
 if (-not $SkipFrontend) {
     Push-Location (Join-Path $root "frontend")
     try {
-        if (-not (Test-Path "node_modules")) { npm ci } else { npm install --no-audit --no-fund }
+        npm ci
+        if ($LASTEXITCODE -ne 0) { throw "npm ci failed" }
         npm run build
+        if ($LASTEXITCODE -ne 0) { throw "npm run build failed" }
     } finally {
         Pop-Location
     }
-    # Vite empties the output directory; keep the tracked placeholder.
-    $keep = Join-Path $root "backend/internal/webui/dist/.keep"
-    if (-not (Test-Path $keep)) { New-Item -ItemType File -Path $keep | Out-Null }
+}
+
+# Vite empties the output directory. Restore the tracked placeholder even with
+# -SkipFrontend, so go build always finds at least one embedded file.
+$webDist = Join-Path $root "backend/internal/webui/dist"
+New-Item -ItemType Directory -Force -Path $webDist | Out-Null
+$keep = Join-Path $webDist ".keep"
+if (-not (Test-Path $keep)) { New-Item -ItemType File -Path $keep | Out-Null }
+if (-not (Test-Path (Join-Path $webDist "index.html"))) {
+    Write-Warning "Interface non compilée : le binaire renverra 503 pour l'interface (relancer sans -SkipFrontend)."
 }
 
 New-Item -ItemType Directory -Force -Path $dist | Out-Null
@@ -43,7 +55,7 @@ try {
 }
 
 if (-not $NoArchive) {
-    $stage = Join-Path $dist "codemap-$Version-windows-amd64"
+    $stage = Join-Path $dist "codemap-$Version-windows-$arch"
     if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
     New-Item -ItemType Directory -Force -Path $stage | Out-Null
     Copy-Item $binary (Join-Path $stage "codemap.exe")
@@ -52,9 +64,10 @@ if (-not $NoArchive) {
     Copy-Item (Join-Path $root "docs/THIRD_PARTY_NOTICES.md") $stage
     New-Item -ItemType Directory -Force -Path (Join-Path $stage "docs") | Out-Null
     Copy-Item (Join-Path $root "docs/BUILD.md") (Join-Path $stage "docs")
-    $zip = Join-Path $dist "codemap-$Version-windows-amd64.zip"
+    $zip = Join-Path $dist "codemap-$Version-windows-$arch.zip"
     if (Test-Path $zip) { Remove-Item $zip }
-    Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $zip
+    # Keep the same top-level folder layout as the tar/CI archives.
+    Compress-Archive -Path $stage -DestinationPath $zip
     Write-Host "archive: $zip"
 }
 

@@ -72,10 +72,13 @@ func ValidateRelative(relative string) error {
 	if path.IsAbs(relative) || filepath.IsAbs(relative) || filepath.VolumeName(relative) != "" {
 		return fmt.Errorf("%w: chemin absolu interdit", ErrInvalid)
 	}
-	// Reject Windows drive-qualified paths ("C:file", "C:/dir") on every
-	// platform: on Unix they are not absolute, but accepting them would make
-	// the same API payload behave differently per OS.
-	if len(relative) >= 2 && relative[1] == ':' && isASCIILetter(relative[0]) {
+	// Reject Windows drive-absolute paths ("C:/dir") on every platform: on
+	// Unix they are not absolute, but accepting them would make the same API
+	// payload behave differently per OS. Drive-relative names ("C:notes.txt")
+	// remain valid POSIX filenames; the Windows-only colon check below rejects
+	// them, along with alternate data streams.
+	if len(relative) >= 3 && isASCIILetter(relative[0]) && relative[1] == ':' &&
+		(relative[2] == '/' || relative[2] == '\\') {
 		return fmt.Errorf("%w: chemin absolu interdit", ErrInvalid)
 	}
 	if runtime.GOOS == "windows" && strings.Contains(relative, ":") {
@@ -120,13 +123,13 @@ func SecureResolve(root, relative string) (string, error) {
 		}
 	}
 
-	// Every segment below the trusted root was checked with Lstat above, so a
-	// successful loop is already symlink-free. Do not compare EvalSymlinks with
-	// the unresolved path here: the root itself may legitimately resolve
-	// elsewhere (/var on macOS, 8.3 short names or junctions on Windows), and
-	// that comparison rejected valid files on those platforms. Callers that
-	// need TOCTOU protection open the file through openRooted and verify it
-	// with os.SameFile.
+	// Every segment below the trusted root is checked with Lstat above, so
+	// symlink components are rejected. The root itself is the trust anchor and
+	// may legitimately resolve elsewhere (/var on macOS, 8.3 short names or
+	// junctions on Windows); comparing EvalSymlinks(absolute) with the
+	// unresolved path rejected valid files on those platforms. Handle-based
+	// reads (openRooted + os.SameFile) confine the actual open, including
+	// Windows reparse points.
 	return absolute, nil
 }
 

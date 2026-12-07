@@ -88,8 +88,13 @@ remplace la promesse antérieure « le contenu n'est jamais stocké ».
 
 ## Vérifications
 
+Le test d'intégration de l'interface embarquée exige une compilation
+frontend préalable (`npm run build`) : un clone neuf ne contient que
+`backend/internal/webui/dist/.keep` et le handler répond alors 503.
+
 ~~~bash
-cd backend
+cd frontend && npm ci && npm run build
+cd ../backend
 go test ./...
 go test -race ./...
 go vet ./...

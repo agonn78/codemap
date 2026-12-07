@@ -3,6 +3,7 @@ name: ci
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
 
 permissions:
@@ -10,6 +11,7 @@ permissions:
 
 jobs:
   test:
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -44,19 +46,25 @@ jobs:
       - name: Build UI for Go integration tests
         working-directory: frontend
         run: npm run build
+      - name: Restore embed placeholder
+        shell: bash
+        run: touch backend/internal/webui/dist/.keep
       - name: Go tests
         working-directory: backend
-        run: go test ./...
+        run: go test -count=1 ./...
       - name: Go vet
         working-directory: backend
         run: go vet ./...
       - name: Go race tests
         if: runner.os == 'Linux'
         working-directory: backend
-        run: go test -race ./...
+        env:
+          CGO_ENABLED: "1"
+        run: go test -race -count=1 ./...
 
   build:
     needs: test
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -78,6 +86,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-go@v5
         with:
           go-version-file: backend/go.mod
@@ -103,18 +112,20 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: "0"
         run: |
-          version="${GITHUB_REF_NAME:-0.2.0}"
-          version="${version//\//-}"
+          version="$(git describe --tags --always 2>/dev/null || echo 0.2.0)"
+          version="$(printf '%s' "$version" | tr -c 'A-Za-z0-9._-' '-')"
           mkdir -p ../dist
           if [ "$GOOS" = "windows" ]; then name="codemap.exe"; else name="codemap"; fi
           go build -trimpath -ldflags "-s -w -X github.com/codemap-dev/codemap/backend/internal/config.Version=$version" -o "../dist/$name" ./cmd/codemap
       - name: Package archive
         shell: bash
         run: |
-          version="${GITHUB_REF_NAME:-0.2.0}"
-          version="${version//\//-}"
+          version="$(git describe --tags --always 2>/dev/null || echo 0.2.0)"
+          version="$(printf '%s' "$version" | tr -c 'A-Za-z0-9._-' '-')"
           name="codemap-$version-${{ matrix.goos }}-${{ matrix.goarch }}"
           stage="dist/$name"
+          rm -rf "$stage"
+          rm -f "dist/$name.zip" "dist/$name.tar.gz"
           mkdir -p "$stage/docs"
           if [ "${{ matrix.goos }}" = "windows" ]; then
             cp dist/codemap.exe "$stage/codemap.exe"
