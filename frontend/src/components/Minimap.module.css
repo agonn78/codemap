@@ -1,0 +1,47 @@
+.wrap {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  width: 240px;
+  padding: 6px;
+  background: rgba(12, 17, 23, 0.9);
+  border: 1px solid #1e2937;
+  border-radius: 6px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.3);
+  backdrop-filter: blur(8px);
+  pointer-events: auto;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 3px 7px;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  color: #657386;
+}
+
+.ratio {
+  font-family: var(--mono);
+  letter-spacing: 0;
+  color: #8391a5;
+}
+
+.canvas {
+  display: block;
+  width: 228px;
+  height: 126px;
+  border: 1px solid #18222f;
+  border-radius: 3px;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+@media (max-width: 700px) {
+  .wrap {
+    display: none;
+  }
+}

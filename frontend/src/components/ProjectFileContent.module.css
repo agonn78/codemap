@@ -1,0 +1,101 @@
+.content {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.metaRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-family: var(--mono);
+  font-size: 8.5px;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: #5f6f84;
+}
+
+.notice,
+.loading,
+.error,
+.binary,
+.editorPlaceholder {
+  padding: 12px;
+  font-size: 10.5px;
+  line-height: 1.55;
+  color: #7e8da1;
+  background: #0a0f15;
+  border: 1px solid #17212c;
+  border-radius: 4px;
+}
+
+.loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.spinner {
+  width: 12px;
+  height: 12px;
+  border: 1.5px solid #24364c;
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+
+.error {
+  color: #e7a8a8;
+  border-color: #4a2a2a;
+}
+
+.binary {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.binary strong {
+  color: #c8d4e3;
+  font-size: 11px;
+}
+
+.truncated {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 7px;
+  padding: 7px 8px;
+  font-size: 9.5px;
+  line-height: 1.45;
+  color: #b9a77a;
+  background: #141109;
+  border: 1px solid #3a3020;
+  border-radius: 4px;
+}
+
+.truncated button {
+  height: 23px;
+  padding: 0 8px;
+  font-size: 9.5px;
+  color: #d7c28e;
+  background: #201a0f;
+  border: 1px solid #4a3a22;
+  border-radius: 3px;
+}
+
+.truncated button:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.limit {
+  color: #8a7952;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

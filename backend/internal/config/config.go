@@ -1,0 +1,92 @@
+package config
+
+import (
+	"flag"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+const Version = "0.2.0"
+
+type Config struct {
+	Addr            string
+	DataPath        string
+	Root            string
+	Version         string
+	MaxNodes        int
+	MaxDepth        int
+	MaxContentBytes int64
+	OpenBrowser     bool
+	Resume          bool
+}
+
+func Parse(args []string) (Config, error) {
+	fs := flag.NewFlagSet("codemap", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+
+	defaultData, err := defaultDataPath()
+	if err != nil {
+		return Config{}, err
+	}
+
+	var cfg Config
+	fs.StringVar(&cfg.Addr, "addr", "127.0.0.1:8080", "local HTTP listen address (loopback only)")
+	fs.StringVar(&cfg.DataPath, "data", defaultData, "SQLite database path")
+	fs.StringVar(&cfg.Root, "root", "", "folder to open at startup (trusted local path)")
+	fs.StringVar(&cfg.Version, "version", Version, "reported application version")
+	fs.IntVar(&cfg.MaxNodes, "max-nodes", 200_000, "maximum folders + files per scan")
+	fs.IntVar(&cfg.MaxDepth, "max-depth", 64, "maximum folder depth per scan")
+	fs.Int64Var(&cfg.MaxContentBytes, "max-content-bytes", 512*1024, "maximum bytes returned per content request")
+	fs.BoolVar(&cfg.OpenBrowser, "open", true, "open the local interface in the default browser")
+	fs.BoolVar(&cfg.Resume, "resume", true, "reopen the last project when no --root is provided")
+
+	if err := fs.Parse(args); err != nil {
+		return Config{}, err
+	}
+	if cfg.Addr == "" {
+		return Config{}, fmt.Errorf("addr cannot be empty")
+	}
+	if !loopbackAddr(cfg.Addr) {
+		return Config{}, fmt.Errorf("addr must listen on loopback (127.0.0.1, ::1 or localhost)")
+	}
+	if cfg.DataPath == "" {
+		return Config{}, fmt.Errorf("data path cannot be empty")
+	}
+	if cfg.MaxNodes < 100 || cfg.MaxNodes > 1_000_000 {
+		return Config{}, fmt.Errorf("max-nodes must be between 100 and 1000000")
+	}
+	if cfg.MaxDepth < 1 || cfg.MaxDepth > 512 {
+		return Config{}, fmt.Errorf("max-depth must be between 1 and 512")
+	}
+	if cfg.MaxContentBytes < 16*1024 || cfg.MaxContentBytes > 16*1024*1024 {
+		return Config{}, fmt.Errorf("max-content-bytes must be between 16384 and 16777216")
+	}
+	return cfg, nil
+}
+
+func loopbackAddr(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	host = strings.Trim(host, "[]")
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+func defaultDataPath() (string, error) {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		dir, err = os.UserHomeDir()
+		if err != nil {
+			return "", fmt.Errorf("cannot resolve a data directory: %w", err)
+		}
+	}
+	return filepath.Join(dir, "CodeMap", "codemap.db"), nil
+}

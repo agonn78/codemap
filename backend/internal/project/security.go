@@ -1,0 +1,154 @@
+package project
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"runtime"
+	"strings"
+)
+
+func CanonicalRoot(root string) (string, error) {
+	if strings.TrimSpace(root) == "" {
+		return "", fmt.Errorf("%w: dossier racine vide", ErrInvalid)
+	}
+	absolute, err := filepath.Abs(root)
+	if err != nil {
+		return "", fmt.Errorf("%w: chemin racine invalide", ErrInvalid)
+	}
+	resolved, err := filepath.EvalSymlinks(absolute)
+	if err != nil {
+		return "", fmt.Errorf("%w: dossier racine introuvable", ErrNotFound)
+	}
+	info, err := os.Stat(resolved)
+	if err != nil {
+		return "", fmt.Errorf("%w: dossier racine inaccessible", ErrNotFound)
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("%w: la racine doit être un dossier", ErrInvalid)
+	}
+	return filepath.Clean(resolved), nil
+}
+
+func ProjectIDForRoot(canonicalRoot string) string {
+	value := filepath.Clean(canonicalRoot)
+	if runtime.GOOS == "windows" {
+		value = strings.ToLower(value)
+	}
+	return "p_" + shortHash(value, 16)
+}
+
+func NodeID(projectID, nodeType, relativePath string) string {
+	prefix := "f_"
+	if nodeType == "folder" {
+		prefix = "d_"
+	}
+	return prefix + shortHash(projectID+"\x00"+relativePath+"\x00"+nodeType, 16)
+}
+
+func shortHash(value string, hexBytes int) string {
+	sum := sha256.Sum256([]byte(value))
+	size := hexBytes
+	if size <= 0 || size > len(sum) {
+		size = len(sum)
+	}
+	return hex.EncodeToString(sum[:size])
+}
+
+func ValidateRelative(relative string) error {
+	if relative == "" {
+		return fmt.Errorf("%w: chemin vide", ErrInvalid)
+	}
+	if strings.ContainsRune(relative, 0) || strings.ContainsAny(relative, "\r\n") {
+		return fmt.Errorf("%w: caractère interdit dans le chemin", ErrInvalid)
+	}
+	if strings.Contains(relative, "\\") {
+		return fmt.Errorf("%w: séparateur non normalisé", ErrInvalid)
+	}
+	if path.IsAbs(relative) || filepath.IsAbs(relative) || filepath.VolumeName(relative) != "" {
+		return fmt.Errorf("%w: chemin absolu interdit", ErrInvalid)
+	}
+	if runtime.GOOS == "windows" && strings.Contains(relative, ":") {
+		return fmt.Errorf("%w: flux alternatif interdit", ErrInvalid)
+	}
+	clean := path.Clean(relative)
+	if clean != relative {
+		return fmt.Errorf("%w: chemin non normalisé", ErrInvalid)
+	}
+	for _, segment := range strings.Split(relative, "/") {
+		if segment == "" || segment == "." || segment == ".." {
+			return fmt.Errorf("%w: traversée de répertoire interdite", ErrInvalid)
+		}
+	}
+	return nil
+}
+
+// SecureResolve turns a project-relative path into an absolute path, refusing
+// absolute paths, traversal, symlink components and anything outside root.
+func SecureResolve(root, relative string) (string, error) {
+	if err := ValidateRelative(relative); err != nil {
+		return "", err
+	}
+	root = filepath.Clean(root)
+	absolute := filepath.Clean(filepath.Join(root, filepath.FromSlash(relative)))
+	if !pathInside(root, absolute) {
+		return "", fmt.Errorf("%w: chemin hors racine", ErrForbidden)
+	}
+
+	current := root
+	for _, segment := range strings.Split(relative, "/") {
+		current = filepath.Join(current, segment)
+		info, err := os.Lstat(current)
+		if err != nil {
+			if os.IsNotExist(err) {
+				return "", fmt.Errorf("%w: fichier introuvable", ErrNotFound)
+			}
+			return "", fmt.Errorf("%w: accès refusé", ErrForbidden)
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return "", fmt.Errorf("%w: lien symbolique interdit", ErrForbidden)
+		}
+	}
+
+	resolved, err := filepath.EvalSymlinks(absolute)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", fmt.Errorf("%w: fichier introuvable", ErrNotFound)
+		}
+		return "", fmt.Errorf("%w: résolution du chemin impossible", ErrForbidden)
+	}
+	if !samePath(resolved, absolute) || !pathInside(root, resolved) {
+		return "", fmt.Errorf("%w: lien symbolique interdit", ErrForbidden)
+	}
+	return absolute, nil
+}
+
+func pathInside(root, candidate string) bool {
+	relative, err := filepath.Rel(root, candidate)
+	if err != nil {
+		return false
+	}
+	if relative == "." {
+		return true
+	}
+	if relative == ".." || strings.HasPrefix(relative, ".."+string(os.PathSeparator)) || filepath.IsAbs(relative) {
+		return false
+	}
+	return true
+}
+
+func samePath(a, b string) bool {
+	a = filepath.Clean(a)
+	b = filepath.Clean(b)
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
+}
+
+func NodeIsFile(info os.FileInfo) bool {
+	return info.Mode().IsRegular()
+}

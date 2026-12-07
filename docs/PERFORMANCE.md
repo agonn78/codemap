@@ -1,0 +1,217 @@
+# Performances
+
+## Objectif et périmètre
+
+La mission 001 visait 10 000 fichiers fictifs et une navigation fluide. La mission 002 ajoute un scanner réel, le contenu, la recherche et le temps réel. Ce document décrit la méthodologie, les mesures des deux missions et les limites observées.
+
+Les chiffres sont des mesures locales, pas des garanties multi-plateformes.
+
+## Environnement
+
+| Élément | Valeur |
+| --- | --- |
+| Machine | Intel Core Ultra 5 125U, 12 cœurs / 14 threads |
+| GPU | Intel Graphics (intégré) |
+| RAM | 31,5 Go |
+| OS | Windows 11, build 10.0.26300 |
+| Node.js | 26.13.0 |
+| npm | 11.20 |
+| Go | 1.27.3 |
+| Chrome | 158.0.8127.108 |
+| Affichage navigateur | 818 × 650 et 1440 × 900 selon les captures |
+| Dataset | 10 000 fichiers, 440 dossiers, graine 20260117 |
+
+## Méthodologie
+
+### 1. Benchmark Node
+
+**frontend/src/canvas/performance.test.ts** exécute, dans Vitest :
+
+1. génération du dataset ;
+2. placement treemap ;
+3. construction de l'index spatial ;
+4. 1 000 requêtes de culling sur une fenêtre de 15 % × 15 % de la carte.
+
+Le test imprime les résultats et applique des seuils larges (5 s layout, 2 s index, 2 s requêtes) pour détecter les régressions majeures sans être dépendant de la machine.
+
+Commande :
+
+~~~bash
+cd frontend
+npx vitest run src/canvas/performance.test.ts
+~~~
+
+### 2. Mesure navigateur
+
+Le build de production a été servi par vite preview, puis testé dans Chrome. La mesure de fluidité enregistre les intervalles requestAnimationFrame pendant 150 déplacements de caméra simulés (~2,8 s) à zoom 25 %, soit le profil intermédiaire le plus dense. Le panneau était masqué et 485–493 fichiers étaient visibles.
+
+Commande indicative :
+
+~~~bash
+cd frontend
+npm run build
+npm run preview -- --host 127.0.0.1
+# puis mesurer dans le navigateur
+~~~
+
+## Résultats
+
+### Chaîne de calcul
+
+| Étape | Résultat observé |
+| --- | --- |
+| Génération de 10 000 fichiers | 26,5 – 57,2 ms |
+| Placement treemap | 22,0 – 60,2 ms |
+| Construction index spatial | 1,9 – 6,4 ms |
+| 1 000 requêtes de culling | 15,7 – 32,7 ms |
+| Coût moyen d'une requête | ≈ 0,016 – 0,033 ms |
+| Tuile moyenne | 14 072 unités² |
+| Tuiles < 20 unités | 1 sur 10 000 |
+| Bounds monde | 18 150 × 12 142 unités (ratio 1,49) |
+
+Les valeurs varient avec la charge de la machine (navigateur, serveurs de développement, collecteur de traces). Le placement navigateur observé sur le build de production était de **21,9 ms**, pour une construction GPU de **13,0 ms**.
+
+### Navigation
+
+Mesure de pan à 25 % de zoom (profil mid), 10 000 fichiers :
+
+| Métrique | Valeur |
+| --- | --- |
+| Durée | 2,81 s |
+| Images | 268 |
+| Images/s moyenne | **95,1** |
+| Intervalle moyen | 10,52 ms |
+| p95 | 16,7 ms |
+| p99 | 16,8 ms |
+| Maximum | 16,8 ms |
+| Frames > 20 ms | **0 %** |
+| Frames > 33 ms | **0 %** |
+| Fichiers visibles | 485 – 493 |
+| Chunks visibles | 9 / 99 |
+| Heap JS (production) | 20,2 – 27,7 Mo |
+
+La mesure en mode développement, plus lourde (React dev, source maps, instrumentation), donnait 100,3 images/s et les mêmes p95/max à 16,7/16,8 ms. Les deux profils restent sous 20 ms par frame.
+
+### Chargement et bundle
+
+| Élément | Valeur |
+| --- | --- |
+| DOMContentLoaded / load local | 162 ms (headless Chrome, preview local) |
+| JS initial | ≈ 601 Ko minifié, 186,5 Ko gzip |
+| FileViewer + langages (lazy) | ≈ 407 Ko, 149 Ko gzip |
+| MetadataView (lazy) | ≈ 1,3 Ko, 0,7 Ko gzip |
+| CSS | ≈ 24,8 Ko, 6,0 Ko gzip |
+| Canvas | 818 × 650 dans le navigateur intégré |
+
+Vite signale le chunk initial > 500 Ko (PixiJS inclus). Le découpage de CodeMirror est déjà effectué ; un découpage plus fin de PixiJS n'apporterait pas grand-chose à une application locale embarquée.
+
+## Ce qui est optimisé
+
+- **Géométrie immuable** : dossiers et fichiers ne sont construits qu'au chargement d'un dataset.
+- **Chunks spatiaux** : 99 chunks pour la carte de démonstration ; seuls les chunks intersectant la vue sont rendus.
+- **Index spatial** : grille de fichiers avec tableau de tampons pour éviter les doublons et les objets temporaires.
+- **Culling uniquement sur changement** : la boucle ne refait le culling que si la caméra ou l'état change.
+- **Labels en espace écran** : pools de textes Pixi, taille constante, aucune régénération de texture pendant le déplacement.
+- **Collisions de labels** : priorité aux dossiers parents pour garder une lecture stable.
+- **HUD throttlé** : React ne reçoit un snapshot que toutes les ~120 ms, pas à chaque frame.
+- **LOD** : les 10 000 tuiles sont complètement masquées en vue d'ensemble, ce qui rend l'ouverture instantanée.
+- **Mini-carte 2D** : pas de second renderer Pixi, dessin uniquement à la demande.
+
+## Limites observées
+
+1. **Placement synchrone** : 22–41 ms sur le thread principal pour 10 000 fichiers. Acceptable au chargement, insuffisant pour des mises à jour continues.
+2. **Pas de layout incrémental** : ajouter un fichier remesure et repacke les ancêtres. La carte reste déterministe mais les rectangles de certains frères changent.
+3. **Tuiles résiduelles minuscules** : 1 tuile sur 10 000 est sous 20 unités dans le dataset de démonstration. Elle reste représentée mais n'affiche pas de label.
+4. **Mémoire GPU** : une géométrie par chunk et par dossier. À 100 000 fichiers, le nombre de quads et le coût de construction augmenteraient fortement.
+5. **Labels** : les collisions masquent volontairement certains labels imbriqués. À très forte densité, une stratégie de priorité plus fine ou un rendu SDF serait nécessaire.
+6. **Pas de test multi-GPU** : les mesures ont été réalisées sur un GPU intégré Intel avec Chrome. WebGPU/WebGL, SwiftShader et matériels discrets peuvent varier.
+7. **Pas de test 100 000** : l'objectif initial était 10 000. Le générateur accepte jusqu'à 50 000 entrées, mais le rendu n'a pas été validé à cette échelle.
+8. **Backend embarqué** : le frontend compilé est désormais inclus dans le binaire Go (mission 002).
+
+## Optimisations envisagées
+
+- Layout par sous-arbre dans un Web Worker et cache incrémental.
+- Instancing GPU (quads) ou géométrie compressée pour les fichiers.
+- Budget de labels par niveau et occlusion par zone.
+- Rendu des fichiers par lots statiques de plus grande taille si le GPU le permet.
+- Mesures automatisées via Chrome DevTools Protocol et seuils CI.
+- Profilage mémoire du dataset, des chaînes de noms et des textures de labels.
+
+## Reproduire
+
+~~~bash
+# Tests + benchmark Node
+cd frontend
+npm test
+
+# Build et preview
+npm run build
+npm run preview -- --host 127.0.0.1
+
+# Tests backend
+cd ../backend
+go test ./...
+~~~
+
+Les captures de ce dépôt ont été réalisées avec le dataset de démonstration par défaut, sans accélération matérielle forcée dans le navigateur intégré.
+
+
+## Mission 002 — projets réels
+
+### Environnement et jeux de données
+
+| Jeu | Contenu | Usage |
+| --- | --- | --- |
+| Démonstration | 10 000 fichiers, 440 dossiers, 5 niveaux | moteur, LOD, layout, navigation |
+| Dépôt codemap | 114 fichiers, 35 dossiers, ~26 Mo | tests UI, contenu réel, recherche |
+| Grand dossier | 37 992 fichiers, 4 066 dossiers, 2,2 Go, profondeur 15 | scanner, pagination, recherche backend |
+
+Le grand dossier est un répertoire de travail local réel. Les exclusions par défaut (node_modules, dist, build, bin, obj, .git, etc.) sont actives.
+
+### Scan et API
+
+| Mesure | Résultat |
+| --- | --- |
+| Scan du dépôt codemap | 4,9 – 8,7 ms (≈ 114 fichiers) |
+| Scan du grand dossier | **714,8 ms** (37 992 fichiers, 4 066 dossiers) |
+| Page /tree 2 000 nœuds | ≈ 488 ms, ≈ 650 Ko JSON |
+| Page /tree 5 000 nœuds | ≈ 1 339 ms, ≈ 1,7 Mo JSON |
+| Recherche backend 40 résultats | ≈ 30 ms |
+| Contenu | blocs de 512 Kio ; plafond UI 4 Mio |
+| CodeMirror | chunk lazy ≈ 407 Ko minifié, 149 Ko gzip |
+
+Le scan reste synchrone, mais il est rapide sur un volume de 38 000 fichiers. Le chargement de l'arbre est paginé ; le frontend affiche la progression. La sérialisation JSON des pages est le principal coût réseau.
+
+### Interface réelle
+
+- Projet codemap : ouverture, layout et sélection en quelques dizaines de millisecondes.
+- Recherche « theme.ts » : résultat unique, ouverture du fichier frontend/src/canvas/renderer/theme.ts, 79 lignes, 1,7 Ko, UTF-8, coloration TypeScript.
+- Fichier binaire overview.png : 47 Ko, réponse **binary: true**, aucun code affiché.
+- Création de fichiers pendant le test : le watcher a déclenché une réconciliation, le compteur est passé de 113 à 114 fichiers avec revision 3, sans perdre la caméra.
+- Caméra : sauvegarde des champs x, y, zoom dans SQLite et restauration au rechargement ; l'API de préférences contenait la clé **ui.camera.{projectId}**.
+- Exclusions personnalisées : motif *.png accepté par le dialogue, appliqué, puis retiré ; le projet a été resscanné à chaque fois.
+
+### Sécurité testée
+
+- traversées ../, chemins absolus, séparateurs non normalisés et flux Windows refusés ;
+- composant symlink refusé à la lecture ;
+- fichier supprimé → 404 ;
+- identifiant inconnu → 404 ;
+- binaire NUL, UTF-16, UTF-8 invalide → aucun texte ;
+- BOM UTF-8 supprimé ;
+- lecture progressive sans perte d'octet aux frontières UTF-8 ;
+- jetons de sélection à usage unique et expiration ;
+- absence de champ path accepté par /projects/open ;
+- écoute non loopback refusée.
+
+### Limites mission 002
+
+1. Le scan n'est pas streamé : l'ouverture peut attendre la fin du scan initial.
+2. L'arbre de 38 000 nœuds nécessite une vingtaine de pages ; le chargement complet n'a pas été mesuré dans le moteur frontend.
+3. Le layout reste recalculé après un changement structurel ; seule la caméra est préservée.
+4. Une modification de fichier met à jour les métadonnées, mais le poids du fichier dans le treemap n'est pas recalculé avant une réconciliation structurelle.
+5. Le contenu est limité à 4 Mio dans l'interface ; au-delà, CodeMap l'indique explicitement.
+6. La coloration Terraform est générique (pas de mode dédié).
+7. Le sélecteur natif Linux exige Zenity ou KDialog.
+8. La recherche est limitée aux noms et chemins.
+9. Les hard links ne sont pas détectés comme sortant de la racine ; les symlinks le sont.

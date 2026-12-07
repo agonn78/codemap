@@ -1,0 +1,276 @@
+# API locale
+
+Toutes les routes sont servies par le binaire local sur **127.0.0.1:8080** (ou l'adresse loopback configurée). Aucun service cloud, aucune authentification distante. Les erreurs sont retournées en JSON : **{"error":"message"}**.
+
+Les types sont ceux de **backend/internal/project/types.go** et **frontend/src/types/project.ts**.
+
+## Prérequis de sécurité
+
+- L'ouverture d'un nouveau dossier se fait uniquement par **jeton** issu du sélecteur natif, ou par **projectId** d'un projet déjà enregistré.
+- Aucun endpoint n'accepte de chemin fourni par le navigateur.
+- Les identifiants sont résolus dans le snapshot actif ; un identifiant inconnu retourne 404.
+- Les lectures vérifient la racine autorisée, l'absence de symlink et la stabilité du fichier.
+
+## Projets
+
+### GET /api/v1/projects
+
+Retourne les 20 projets récents et le projet actif.
+
+~~~json
+{
+  "active": {
+    "id": "p_287d59d1e96f23bcf49d47d702b06c98",
+    "name": "codemap",
+    "root": "C:\\Users\\me\\codemap",
+    "files": 114,
+    "folders": 35,
+    "totalBytes": 26130441,
+    "maxDepth": 5,
+    "exclusions": [],
+    "truncated": false,
+    "warnings": [],
+    "scanMs": 5.4,
+    "revision": 1,
+    "openedAt": "2026-12-07T11:16:55Z"
+  },
+  "projects": [
+    {
+      "id": "p_287d59d1e96f23bcf49d47d702b06c98",
+      "name": "codemap",
+      "root": "C:\\Users\\me\\codemap",
+      "lastOpenedAt": "2026-12-07T11:16:55Z",
+      "exclusions": []
+    }
+  ]
+}
+~~~
+
+### POST /api/v1/projects/pick
+
+Lance le sélecteur natif (Windows PowerShell/WinForms, Linux Zenity/KDialog). La requête peut rester ouverte le temps du dialogue.
+
+~~~json
+{
+  "token": "b4d...",
+  "name": "mon-projet",
+  "path": "C:\\Users\\me\\mon-projet",
+  "expiresAt": "2026-12-07T11:26:55Z"
+}
+~~~
+
+Le jeton est à usage unique, expire après 10 minutes et ne peut ouvrir que le dossier choisi par l'utilisateur.
+
+### POST /api/v1/projects/open
+
+~~~json
+{"token": "b4d..."}
+~~~
+
+ou
+
+~~~json
+{"projectId": "p_287d..."}
+~~~
+
+Réponse :
+
+~~~json
+{"project": { "id": "p_...", "name": "codemap", "revision": 1, "...": "..." }}
+~~~
+
+Un champ **path** est explicitement refusé (400). Fournir token et projectId ensemble, aucun des deux, ou un jeton invalide produit une erreur.
+
+### PUT /api/v1/projects/{id}/exclusions
+
+Le projet doit être actif. Le scan est refait immédiatement.
+
+~~~json
+{"patterns": ["*.log", "src/generated", "tmp-*"]}
+~~~
+
+Réponse : **{"project": {...}}** avec les nouvelles statistiques.
+
+### POST /api/v1/refresh
+
+Réconciliation complète synchrone du projet actif, utile après une perte d'événements ou une action manuelle.
+
+~~~json
+{"project": {...}}
+~~~
+
+## Arbre
+
+### GET /api/v1/tree?offset=0&limit=2000
+
+- **offset** ≥ 0, **limit** entre 1 et 5000 (2000 par défaut).
+- Les nœuds sont aplatis en ordre déterministe (racine, dossiers triés puis fichiers triés).
+- **total** est le nombre total de nœuds (racine incluse).
+
+~~~json
+{
+  "project": { "id": "p_...", "name": "codemap", "revision": 1, "...": "..." },
+  "revision": 1,
+  "total": 149,
+  "offset": 0,
+  "limit": 2000,
+  "nodes": [
+    {
+      "id": "d_1c10...",
+      "type": "folder",
+      "name": "src",
+      "path": "src",
+      "parentId": "d_...",
+      "depth": 1,
+      "modifiedAt": "2026-12-07T10:00:00Z",
+      "stats": {"folders": 2, "files": 10, "totalBytes": 42311}
+    },
+    {
+      "id": "f_3589...",
+      "type": "file",
+      "name": "main.ts",
+      "path": "src/main.ts",
+      "parentId": "d_...",
+      "depth": 2,
+      "extension": ".ts",
+      "kind": "typescript",
+      "language": "TypeScript",
+      "size": 2048,
+      "modifiedAt": "2026-12-07T10:00:00Z"
+    }
+  ]
+}
+~~~
+
+Le nombre de lignes n'est pas calculé pendant le scan. Il est fourni avec le contenu.
+
+## Fichiers
+
+### GET /api/v1/files/{id}
+
+Métadonnées d'un fichier appartenant au projet actif. Vérifie que le fichier existe encore et n'est pas un symlink ; aucune lecture de contenu.
+
+~~~json
+{
+  "id": "f_3589...",
+  "type": "file",
+  "name": "main.ts",
+  "path": "src/main.ts",
+  "size": 2048,
+  "extension": ".ts",
+  "kind": "typescript",
+  "language": "TypeScript",
+  "modifiedAt": "2026-12-07T10:00:00Z"
+}
+~~~
+
+### GET /api/v1/files/{id}/content?offset=0&limit=524288
+
+- **offset** en octets, ≥ 0.
+- **limit** optionnel ; plafonné par **--max-content-bytes** (512 Kio par défaut).
+- **nextOffset** permet au frontend de charger la suite.
+- **binary: true** et **content: ""** pour un binaire ; **truncated** indique qu'il reste des octets.
+- **lineCount** est le nombre de lignes du bloc retourné.
+
+~~~json
+{
+  "file": { "id": "f_...", "name": "main.ts", "size": 2048, "...": "..." },
+  "content": "export const x = 1;\\n",
+  "encoding": "utf-8",
+  "lineCount": 12,
+  "binary": false,
+  "truncated": false,
+  "offset": 0,
+  "bytesRead": 2048,
+  "size": 2048
+}
+~~~
+
+Binaire :
+
+~~~json
+{
+  "file": { "id": "f_...", "name": "logo.png", "...": "..." },
+  "content": "",
+  "encoding": "binary",
+  "lineCount": 0,
+  "binary": true,
+  "truncated": false,
+  "offset": 0,
+  "bytesRead": 0,
+  "size": 48321,
+  "message": "Fichier binaire : contenu non affiché."
+}
+~~~
+
+## Recherche
+
+### GET /api/v1/search?q=main&ext=.ts&limit=40&offset=0
+
+- **q** : 1 à 256 caractères, insensible à la casse, cherche dans le nom et le chemin.
+- **ext** : extension facultative (avec ou sans point).
+- **limit** : 1 à 200 (50 par défaut).
+
+~~~json
+{
+  "query": "main",
+  "ext": ".ts",
+  "total": 1,
+  "offset": 0,
+  "limit": 40,
+  "results": [
+    {"id": "f_...", "type": "file", "name": "main.ts", "path": "src/main.ts", "...": "..."}
+  ]
+}
+~~~
+
+## Préférences
+
+### GET /api/preferences
+### PUT /api/preferences
+
+Objet clé/valeur JSON, 64 Kio et 64 clés maximum. Utilisé pour **ui.panelOpen** et **ui.camera.{projectId}**. Les valeurs sont fusionnées, jamais remplacées en bloc. Aucun contenu de fichier n'y est stocké.
+
+~~~json
+{
+  "ui.panelOpen": true,
+  "ui.camera.p_287d...": {"x": 9074.7, "y": 6071.1, "zoom": 0.0516}
+}
+~~~
+
+## WebSocket
+
+**GET /ws** (handshake WebSocket).
+
+Le serveur envoie :
+
+- **hello** : protocole ;
+- **project.opened** : résumé du projet ;
+- **project.refreshing** : début de réconciliation ;
+- **project.refreshed** : nouveau résumé avec revision ;
+- **project.files.updated** : **{projectId, revision, nodes}** après write/chmod, sans rechargement de la carte ;
+- **project.events** : lot d'événements fsnotify ; 
+- **project.error**, **project.watch_error**.
+
+Le frontend recharge l'arbre sur **refreshed**, fusionne les métadonnées sur **files.updated** et réconcilie après reconnexion.
+
+## Codes d'erreur
+
+| Code | Cas |
+| --- | --- |
+| 400 | paramètre invalide, corps JSON invalide, chemin interdit, exclusions invalides |
+| 403 | traversée/symlink refusé, jeton invalide/expiré |
+| 404 | projet, nœud ou fichier introuvable/supprimé |
+| 409 | aucun projet actif, opération impossible |
+| 413 | corps trop volumineux |
+| 503 | base SQLite indisponible |
+| 504 | opération expirée |
+
+## Limites de configuration
+
+- **--max-nodes** : 200 000 par défaut (100 à 1 000 000).
+- **--max-depth** : 64 par défaut.
+- **--max-content-bytes** : 512 Kio par défaut (16 Kio à 16 Mio).
+- **--resume** : reprend le dernier projet au démarrage.
+- **--open** : ouverture du navigateur.
+- L'écoute est refusée hors loopback.

@@ -1,0 +1,572 @@
+import { Application } from "pixi.js";
+import type {
+  CodeMapDataset,
+  HitResult,
+  LodProfile,
+  MapSelection,
+  MapSnapshot,
+  Vec2,
+} from "../../types";
+import type { FileBox, FolderBox, LayoutResult, LayoutStrategy } from "../../types/layout";
+import { Camera } from "../camera/Camera";
+import { CameraAnimation } from "../camera/CameraAnimation";
+import { CameraController } from "../camera/CameraController";
+import { FileSpatialIndex, rectContainsPoint, rectsIntersect } from "../layout/SpatialIndex";
+import { TreemapLayoutStrategy } from "../layout/TreemapLayoutStrategy";
+import { resolveLod } from "../lod/lod";
+import { MapRenderer } from "../renderer/MapRenderer";
+import { CANVAS_BACKGROUND } from "../renderer/theme";
+import { FpsMeter } from "./FpsMeter";
+
+export interface MapEngineCallbacks {
+  readonly onSnapshot: (snapshot: MapSnapshot) => void;
+  readonly onSelection: (selection: MapSelection | null) => void;
+  readonly onLayout: (layout: LayoutResult, dataset: CodeMapDataset) => void;
+  readonly onError: (message: string) => void;
+}
+
+export interface MapEngineOptions {
+  readonly layoutStrategy?: LayoutStrategy;
+  readonly maxDevicePixelRatio?: number;
+}
+
+export interface DatasetLoadOptions {
+  readonly preserveCamera?: boolean;
+  readonly preserveSelection?: boolean;
+}
+
+export interface CameraStateInput {
+  readonly x: number;
+  readonly y: number;
+  readonly zoom: number;
+}
+
+const SNAPSHOT_INTERVAL_MS = 120;
+
+/**
+ * Owns the map lifecycle: Pixi application, camera, culling, input and HUD
+ * snapshots. Business data remains in the plain dataset/layout structures.
+ */
+export class MapEngine {
+  private readonly camera = new Camera();
+  private readonly animation = new CameraAnimation();
+  private readonly fps = new FpsMeter();
+  private readonly layoutStrategy: LayoutStrategy;
+  private readonly callbacks: MapEngineCallbacks;
+  private readonly maxDevicePixelRatio: number;
+
+  private app: Application | null = null;
+  private renderer: MapRenderer | null = null;
+  private controller: CameraController | null = null;
+  private resizeObserver: ResizeObserver | null = null;
+  private dataset: CodeMapDataset | null = null;
+  private layout: LayoutResult | null = null;
+  private spatialIndex: FileSpatialIndex | null = null;
+  private pendingDataset: CodeMapDataset | null = null;
+  private pendingOptions: DatasetLoadOptions = {};
+  private mounted = false;
+  private destroyed = false;
+  private dirty = true;
+  private ready = false;
+
+  private readonly visibleFolders: FolderBox[] = [];
+  private readonly visibleFiles: FileBox[] = [];
+  private readonly hitScratch: FileBox[] = [];
+  private profile: LodProfile = resolveLod(1);
+  private chunksVisible = 0;
+  private buildMs = 0;
+  private lastSnapshotAt = 0;
+  private hoveredId: string | null = null;
+  private selection: MapSelection | null = null;
+
+  constructor(
+    private readonly host: HTMLElement,
+    callbacks: MapEngineCallbacks,
+    options: MapEngineOptions = {},
+  ) {
+    this.callbacks = callbacks;
+    this.layoutStrategy = options.layoutStrategy ?? new TreemapLayoutStrategy();
+    this.maxDevicePixelRatio = options.maxDevicePixelRatio ?? 2;
+  }
+
+  async mount(): Promise<void> {
+    if (this.mounted || this.destroyed) return;
+
+    const app = new Application();
+    const size = this.hostSize();
+    try {
+      await app.init({
+        width: size.width,
+        height: size.height,
+        background: CANVAS_BACKGROUND,
+        antialias: true,
+        resolution: Math.min(window.devicePixelRatio || 1, this.maxDevicePixelRatio),
+        autoDensity: true,
+        powerPreference: "high-performance",
+      });
+    } catch (error) {
+      this.callbacks.onError(
+        "Impossible d'initialiser PixiJS : " +
+          (error instanceof Error ? error.message : String(error)),
+      );
+      return;
+    }
+
+    if (this.destroyed) {
+      app.destroy({ removeView: true }, { children: true, texture: true });
+      return;
+    }
+
+    this.app = app;
+    this.mounted = true;
+    this.ready = true;
+    app.canvas.className = "codemap-canvas";
+    app.canvas.setAttribute("aria-label", "Carte interactive du projet");
+    app.canvas.setAttribute("role", "application");
+    this.host.appendChild(app.canvas);
+
+    this.renderer = new MapRenderer(app);
+    this.camera.setViewport(size.width, size.height);
+    this.resize();
+    this.attachInput(app.canvas);
+    this.attachResizeObserver();
+    this.attachKeyboard();
+
+    app.ticker.add(this.tick);
+    this.dirty = true;
+
+    const pending = this.pendingDataset;
+    const pendingOptions = this.pendingOptions;
+    this.pendingDataset = null;
+    this.pendingOptions = {};
+    if (pending) this.loadDataset(pending, pendingOptions);
+    else this.emitSnapshot(true);
+  }
+
+  loadDataset(dataset: CodeMapDataset, options: DatasetLoadOptions = {}): void {
+    if (this.destroyed) return;
+    if (!this.ready || !this.renderer) {
+      this.pendingDataset = dataset;
+      this.pendingOptions = options;
+      return;
+    }
+
+    const previousSelection = options.preserveSelection ? this.selection : null;
+    const layout = this.layoutStrategy.compute(dataset);
+    const buildStarted = performance.now();
+    const spatialIndex = new FileSpatialIndex(layout.files, layout.bounds);
+    this.renderer.setLayout(layout, dataset);
+    const buildMs = performance.now() - buildStarted;
+
+    this.dataset = dataset;
+    this.layout = layout;
+    this.spatialIndex = spatialIndex;
+    this.buildMs = buildMs;
+    if (!options.preserveCamera) {
+      this.camera.fitRect(layout.bounds, 56, 2.5);
+    }
+    this.camera.ensureValid(layout.bounds);
+    this.profile = resolveLod(this.camera.zoom);
+    this.animation.cancel();
+    this.hoveredId = null;
+    this.renderer.setHover(null);
+
+    let nextSelection: MapSelection | null = null;
+    if (previousSelection && layout.boxes.has(previousSelection.id)) {
+      nextSelection = previousSelection;
+    }
+    this.selection = nextSelection;
+    this.renderer.setSelection(nextSelection?.id ?? null);
+    this.visibleFolders.length = 0;
+    this.visibleFiles.length = 0;
+    this.dirty = true;
+    this.lastSnapshotAt = 0;
+
+    this.callbacks.onSelection(nextSelection);
+    this.callbacks.onLayout(layout, dataset);
+    this.emitSnapshot(true);
+  }
+
+  recenter(): void {
+    if (!this.layout) return;
+    const target = this.camera.computeFitTarget(this.layout.bounds, 56, 2.5);
+    this.animation.start(this.camera, target, 380);
+    this.dirty = true;
+  }
+
+  zoomIn(): void {
+    this.zoomBy(1.6);
+  }
+
+  zoomOut(): void {
+    this.zoomBy(1 / 1.6);
+  }
+
+  zoomBy(factor: number, anchor?: Vec2): void {
+    this.animation.cancel();
+    const target = this.camera.computeZoomAtTarget(factor, anchor ?? this.viewportCenter());
+    this.animation.start(this.camera, target, 160);
+    this.dirty = true;
+  }
+
+  navigateTo(worldX: number, worldY: number): void {
+    this.animation.cancel();
+    this.camera.centerOn(worldX, worldY);
+    this.dirty = true;
+  }
+
+  focusNode(id: string): void {
+    if (!this.layout) return;
+    const box = this.layout.boxes.get(id);
+    if (!box) return;
+
+    const selection = this.selectionFor(id, box.kind);
+    this.setSelection(selection);
+    const padding = box.kind === "file" ? 120 : 80;
+    const fitted = this.camera.computeFitTarget(box, padding, box.kind === "file" ? 1.6 : 1.9);
+    const target = {
+      ...fitted,
+      zoom: Math.max(fitted.zoom, box.kind === "file" ? 0.7 : 0.3),
+    };
+    this.animation.start(this.camera, target, 460);
+    this.dirty = true;
+  }
+
+  select(id: string | null): void {
+    if (!id) {
+      this.setSelection(null);
+      return;
+    }
+    const box = this.layout?.boxes.get(id);
+    if (!box) return;
+    this.setSelection(this.selectionFor(id, box.kind));
+  }
+
+  getLayout(): LayoutResult | null {
+    return this.layout;
+  }
+
+  getSnapshot(): MapSnapshot | null {
+    if (!this.dataset || !this.layout) return null;
+    return this.makeSnapshot();
+  }
+
+  getCamera(): Camera {
+    return this.camera;
+  }
+
+  setCameraState(state: CameraStateInput): void {
+    if (
+      !Number.isFinite(state.x) ||
+      !Number.isFinite(state.y) ||
+      !Number.isFinite(state.zoom) ||
+      state.zoom <= 0
+    ) {
+      return;
+    }
+    this.animation.cancel();
+    this.camera.setState(state);
+    this.dirty = true;
+  }
+
+  destroy(): void {
+    if (this.destroyed) return;
+    this.destroyed = true;
+
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
+    this.controller?.destroy();
+    this.controller = null;
+    this.detachKeyboard();
+    this.detachInput();
+
+    if (this.app) {
+      this.app.ticker.remove(this.tick);
+      this.renderer?.destroy();
+      this.renderer = null;
+      this.app.destroy({ removeView: true }, { children: true, texture: true });
+      this.app = null;
+    }
+
+    this.dataset = null;
+    this.layout = null;
+    this.spatialIndex = null;
+    this.mounted = false;
+    this.ready = false;
+  }
+
+  private tick = (): void => {
+    if (!this.app || !this.renderer || !this.layout || !this.dataset) {
+      this.fps.add(this.app?.ticker.deltaMS ?? 16.7);
+      return;
+    }
+
+    this.fps.add(this.app.ticker.deltaMS);
+    const now = performance.now();
+    if (this.animation.update(now, this.camera)) this.dirty = true;
+
+    let updated = false;
+    if (this.dirty) {
+      this.profile = resolveLod(this.camera.zoom);
+      this.cull(this.profile);
+      const result = this.renderer.update(
+        this.camera,
+        this.profile,
+        this.visibleFolders,
+        this.visibleFiles,
+        this.camera.zoom,
+      );
+      this.chunksVisible = result.chunksVisible;
+      this.dirty = false;
+      updated = true;
+    }
+
+    if (updated || now - this.lastSnapshotAt >= 600) {
+      this.emitSnapshot(false, now);
+    }
+  };
+
+  private emitSnapshot(force: boolean, now = performance.now()): void {
+    if (!this.dataset || !this.layout) return;
+    if (!force && now - this.lastSnapshotAt < SNAPSHOT_INTERVAL_MS) return;
+    this.lastSnapshotAt = now;
+    this.callbacks.onSnapshot(this.makeSnapshot());
+  }
+
+  private makeSnapshot(): MapSnapshot {
+    const dataset = this.dataset;
+    const layout = this.layout;
+    if (!dataset || !layout) throw new Error("Snapshot demandé sans dataset.");
+    return {
+      camera: this.camera.snapshot(),
+      viewportWorld: this.camera.getVisibleWorldRect(),
+      lod: this.profile.level,
+      lodLabel: this.profile.label,
+      visibleFiles: this.visibleFiles.length,
+      visibleFolders: this.visibleFolders.length,
+      totalFiles: dataset.stats.files,
+      totalFolders: dataset.stats.folders,
+      frameRate: this.fps.fps,
+      layoutMs: layout.durationMs,
+      buildMs: this.buildMs,
+      chunksVisible: this.chunksVisible,
+      chunksTotal: this.renderer?.getChunkCount() ?? 0,
+    };
+  }
+
+  private cull(profile: LodProfile): void {
+    const layout = this.layout;
+    if (!layout) return;
+
+    const viewport = this.camera.getVisibleWorldRect(40);
+    this.visibleFolders.length = 0;
+    for (const folder of layout.folders) {
+      if (folder.isRoot || folder.depth > profile.folderMaxDepth) continue;
+      if (rectsIntersect(viewport, folder)) this.visibleFolders.push(folder);
+    }
+
+    this.visibleFiles.length = 0;
+    if (profile.showFiles && this.spatialIndex) {
+      this.spatialIndex.query(viewport, this.visibleFiles);
+    }
+  }
+
+  private hitTest(screen: Vec2): HitResult | null {
+    if (!this.layout || !this.spatialIndex || !this.dataset) return null;
+    const world = this.camera.screenToWorld(screen.x, screen.y);
+    const profile = resolveLod(this.camera.zoom);
+
+    if (profile.showFiles) {
+      this.hitScratch.length = 0;
+      this.spatialIndex.query(
+        { x: world.x, y: world.y, width: 0.5, height: 0.5 },
+        this.hitScratch,
+      );
+      const file = this.hitScratch.find((box) => rectContainsPoint(box, world.x, world.y));
+      if (file) return { id: file.id, kind: "file", box: file };
+    }
+
+    let deepest: FolderBox | null = null;
+    for (const folder of this.layout.folders) {
+      if (folder.isRoot || folder.depth > profile.folderMaxDepth) continue;
+      if (!rectContainsPoint(folder, world.x, world.y)) continue;
+      if (!deepest || folder.depth > deepest.depth) deepest = folder;
+    }
+    return deepest ? { id: deepest.id, kind: "folder", box: deepest } : null;
+  }
+
+  private handleTap = (screen: Vec2): void => {
+    const hit = this.hitTest(screen);
+    if (!hit) {
+      this.setSelection(null);
+      return;
+    }
+    this.setSelection(this.selectionFor(hit.id, hit.kind));
+  };
+
+  private handleDoubleTap = (screen: Vec2): void => {
+    const hit = this.hitTest(screen);
+    if (hit) {
+      this.focusNode(hit.id);
+      return;
+    }
+    this.animation.cancel();
+    const target = this.camera.computeZoomAtTarget(1.9, screen);
+    this.animation.start(this.camera, target, 300);
+    this.dirty = true;
+  };
+
+  private setSelection(selection: MapSelection | null): void {
+    if (this.selection?.id === selection?.id) return;
+    this.selection = selection;
+    this.renderer?.setSelection(selection?.id ?? null);
+    this.dirty = true;
+    this.callbacks.onSelection(selection);
+  }
+
+  private selectionFor(id: string, kind: "file" | "folder"): MapSelection {
+    return { id, kind };
+  }
+
+  private attachInput(canvas: HTMLCanvasElement): void {
+    this.controller = new CameraController(canvas, this.camera, {
+      onChange: () => {
+        this.animation.cancel();
+        this.dirty = true;
+      },
+      onTap: this.handleTap,
+      onDoubleTap: this.handleDoubleTap,
+      onInteractionStart: () => this.animation.cancel(),
+    });
+
+    this.canvas = canvas;
+    canvas.addEventListener("pointermove", this.handleHover);
+    canvas.addEventListener("pointerleave", this.handlePointerLeave);
+  }
+
+  private handleHover = (event: PointerEvent): void => {
+    if (event.buttons !== 0 || !this.layout) return;
+    const rect = this.canvas?.getBoundingClientRect();
+    if (!rect) return;
+    const hit = this.hitTest({ x: event.clientX - rect.left, y: event.clientY - rect.top });
+    const nextId = hit?.id ?? null;
+    if (nextId === this.hoveredId) return;
+    this.hoveredId = nextId;
+    this.renderer?.setHover(nextId);
+    if (this.canvas) this.canvas.style.cursor = hit ? "pointer" : "grab";
+    if (this.renderer) {
+      this.renderer.redrawOverlay(this.camera);
+    }
+  };
+
+  private handlePointerLeave = (): void => {
+    if (this.hoveredId === null) return;
+    this.hoveredId = null;
+    this.renderer?.setHover(null);
+    if (this.canvas) this.canvas.style.cursor = "grab";
+    if (this.renderer) this.renderer.redrawOverlay(this.camera);
+  };
+
+  private canvas: HTMLCanvasElement | null = null;
+
+  private attachResizeObserver(): void {
+    this.resizeObserver = new ResizeObserver(() => this.resize());
+    this.resizeObserver.observe(this.host);
+  }
+
+  private resize(): void {
+    if (!this.app) return;
+    const size = this.hostSize();
+    this.app.renderer.resize(size.width, size.height);
+    this.camera.setViewport(size.width, size.height);
+    this.dirty = true;
+  }
+
+  private hostSize(): { width: number; height: number } {
+    const rect = this.host.getBoundingClientRect();
+    return {
+      width: Math.max(1, Math.floor(rect.width || 960)),
+      height: Math.max(1, Math.floor(rect.height || 640)),
+    };
+  }
+
+  private viewportCenter(): Vec2 {
+    return { x: this.camera.width / 2, y: this.camera.height / 2 };
+  }
+
+  private attachKeyboard(): void {
+    window.addEventListener("keydown", this.handleKeyDown);
+  }
+
+  private detachKeyboard(): void {
+    window.removeEventListener("keydown", this.handleKeyDown);
+  }
+
+  private detachInput(): void {
+    if (!this.canvas) return;
+    this.canvas.removeEventListener("pointermove", this.handleHover);
+    this.canvas.removeEventListener("pointerleave", this.handlePointerLeave);
+    this.canvas = null;
+  }
+
+  private handleKeyDown = (event: KeyboardEvent): void => {
+    const target = event.target;
+    if (
+      target instanceof HTMLElement &&
+      (target.tagName === "INPUT" ||
+        target.tagName === "TEXTAREA" ||
+        target.tagName === "SELECT" ||
+        target.isContentEditable)
+    ) {
+      return;
+    }
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+
+    switch (event.key) {
+      case "+":
+      case "=":
+        event.preventDefault();
+        this.zoomIn();
+        break;
+      case "-":
+        event.preventDefault();
+        this.zoomOut();
+        break;
+      case "0":
+      case "f":
+      case "F":
+        event.preventDefault();
+        this.recenter();
+        break;
+      case "Escape":
+        this.setSelection(null);
+        break;
+      case "ArrowLeft":
+        event.preventDefault();
+        this.animation.cancel();
+        this.camera.panByScreen(90, 0);
+        this.dirty = true;
+        break;
+      case "ArrowRight":
+        event.preventDefault();
+        this.animation.cancel();
+        this.camera.panByScreen(-90, 0);
+        this.dirty = true;
+        break;
+      case "ArrowUp":
+        event.preventDefault();
+        this.animation.cancel();
+        this.camera.panByScreen(0, 90);
+        this.dirty = true;
+        break;
+      case "ArrowDown":
+        event.preventDefault();
+        this.animation.cancel();
+        this.camera.panByScreen(0, -90);
+        this.dirty = true;
+        break;
+      default:
+        break;
+    }
+  };
+}

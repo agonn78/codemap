@@ -1,0 +1,435 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/codemap-dev/codemap/backend/internal/localnet"
+	"github.com/codemap-dev/codemap/backend/internal/project"
+	"github.com/codemap-dev/codemap/backend/internal/realtime"
+	"github.com/codemap-dev/codemap/backend/internal/store"
+)
+
+const (
+	maxBodyBytes     = 64 << 10
+	maxJSONBody      = 1 << 20
+	maxKeys          = 64
+	maxKeyLen        = 128
+	maxSearchQuery   = 256
+	defaultTreeLimit = 2000
+	maxTreeLimit     = 5000
+)
+
+type Options struct {
+	Store    *store.Store
+	Hub      *realtime.Hub
+	Projects *project.Manager
+	Version  string
+	Static   http.Handler
+	Logger   *slog.Logger
+}
+
+type Server struct {
+	store    *store.Store
+	hub      *realtime.Hub
+	projects *project.Manager
+	version  string
+	logger   *slog.Logger
+	started  time.Time
+	static   http.Handler
+}
+
+func New(options Options) *Server {
+	logger := options.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return &Server{
+		store:    options.Store,
+		hub:      options.Hub,
+		projects: options.Projects,
+		version:  options.Version,
+		logger:   logger,
+		started:  time.Now(),
+		static:   options.Static,
+	}
+}
+
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/health", s.handleHealth)
+	mux.HandleFunc("GET /api/preferences", s.handleGetPreferences)
+	mux.HandleFunc("PUT /api/preferences", s.handlePutPreferences)
+
+	mux.HandleFunc("GET /api/v1/projects", s.handleProjects)
+	mux.HandleFunc("POST /api/v1/projects/open", s.handleOpenProject)
+	mux.HandleFunc("POST /api/v1/projects/pick", s.handlePickProject)
+	mux.HandleFunc("PUT /api/v1/projects/{id}/exclusions", s.handleExclusions)
+	mux.HandleFunc("GET /api/v1/tree", s.handleTree)
+	mux.HandleFunc("GET /api/v1/files/{id}", s.handleFile)
+	mux.HandleFunc("GET /api/v1/files/{id}/content", s.handleFileContent)
+	mux.HandleFunc("GET /api/v1/search", s.handleSearch)
+	mux.HandleFunc("POST /api/v1/refresh", s.handleRefresh)
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
+		writeError(w, http.StatusNotFound, "route API inconnue")
+	})
+	mux.HandleFunc("/ws", s.hub.ServeWS)
+	if s.static != nil {
+		mux.Handle("/", s.static)
+	} else {
+		mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+			writeError(w, http.StatusNotFound, "interface non embarquée")
+		})
+	}
+	return s.cors(s.logRequests(mux))
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	if err := s.store.Ping(ctx); err != nil {
+		s.logger.Error("health check failed", "error", err)
+		writeError(w, http.StatusServiceUnavailable, "base de données indisponible")
+		return
+	}
+	active := s.projects.ActiveSummary()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":  "ok",
+		"version": s.version,
+		"uptime":  time.Since(s.started).Round(time.Second).String(),
+		"clients": s.hub.ClientCount(),
+		"project": active,
+		"capabilities": []string{
+			"preferences", "projects", "tree", "file-content", "file-search",
+			"websocket", "filesystem-events", "embedded-ui",
+		},
+	})
+}
+
+func (s *Server) handleGetPreferences(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+	defer cancel()
+	values, err := s.store.All(ctx)
+	if err != nil {
+		s.logger.Error("read preferences", "error", err)
+		writeError(w, http.StatusInternalServerError, "lecture des préférences impossible")
+		return
+	}
+	writeJSON(w, http.StatusOK, values)
+}
+
+func (s *Server) handlePutPreferences(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+	decoder := json.NewDecoder(r.Body)
+	decoder.UseNumber()
+
+	var values map[string]json.RawMessage
+	if err := decoder.Decode(&values); err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			writeError(w, http.StatusRequestEntityTooLarge, "préférences trop volumineuses")
+			return
+		}
+		writeError(w, http.StatusBadRequest, "corps JSON invalide")
+		return
+	}
+	if values == nil {
+		writeError(w, http.StatusBadRequest, "objet JSON attendu")
+		return
+	}
+	if len(values) > maxKeys {
+		writeError(w, http.StatusBadRequest, "trop de préférences")
+		return
+	}
+	for key, raw := range values {
+		if strings.TrimSpace(key) == "" || len(key) > maxKeyLen {
+			writeError(w, http.StatusBadRequest, "clé de préférence invalide")
+			return
+		}
+		if len(raw) == 0 || len(raw) > maxBodyBytes {
+			writeError(w, http.StatusBadRequest, "valeur de préférence invalide")
+			return
+		}
+	}
+	if decoder.Decode(&struct{}{}) != io.EOF {
+		writeError(w, http.StatusBadRequest, "un seul objet JSON est attendu")
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+	defer cancel()
+	if err := s.store.PutMany(ctx, values); err != nil {
+		s.logger.Error("write preferences", "error", err)
+		writeError(w, http.StatusInternalServerError, "écriture des préférences impossible")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "count": len(values)})
+}
+
+func (s *Server) handleProjects(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+	defer cancel()
+	response, err := s.projects.Projects(ctx)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "lecture des projets impossible")
+		return
+	}
+	writeJSON(w, http.StatusOK, response)
+}
+
+func (s *Server) handlePickProject(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
+	defer cancel()
+	result, err := s.projects.PickAndRegister(ctx)
+	if err != nil {
+		writeProjectError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (s *Server) handleOpenProject(w http.ResponseWriter, r *http.Request) {
+	var request struct {
+		Token     string  `json:"token"`
+		ProjectID string  `json:"projectId"`
+		Path      *string `json:"path"`
+	}
+	if err := decodeJSONBody(w, r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, "corps JSON invalide")
+		return
+	}
+	if request.Path != nil {
+		writeError(w, http.StatusBadRequest, "l'API n'accepte pas de chemin absolu ; utilisez le sélecteur de dossier")
+		return
+	}
+	if (request.Token == "") == (request.ProjectID == "") {
+		writeError(w, http.StatusBadRequest, "fournir soit token, soit projectId")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
+	defer cancel()
+
+	var summary *project.ProjectSummary
+	var err error
+	if request.Token != "" {
+		summary, err = s.projects.OpenToken(ctx, request.Token)
+	} else {
+		summary, err = s.projects.OpenByID(ctx, request.ProjectID)
+	}
+	if err != nil {
+		writeProjectError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"project": summary})
+}
+
+func (s *Server) handleExclusions(w http.ResponseWriter, r *http.Request) {
+	projectID := r.PathValue("id")
+	var request struct {
+		Patterns []string `json:"patterns"`
+	}
+	if err := decodeJSONBody(w, r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, "corps JSON invalide")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
+	defer cancel()
+	summary, err := s.projects.SetExclusions(ctx, projectID, request.Patterns)
+	if err != nil {
+		writeProjectError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"project": summary})
+}
+
+func (s *Server) handleTree(w http.ResponseWriter, r *http.Request) {
+	offset, err := intQuery(r, "offset", 0)
+	if err != nil || offset < 0 {
+		writeError(w, http.StatusBadRequest, "offset invalide")
+		return
+	}
+	limit, err := intQuery(r, "limit", defaultTreeLimit)
+	if err != nil || limit <= 0 || limit > maxTreeLimit {
+		writeError(w, http.StatusBadRequest, "limit invalide")
+		return
+	}
+	page, err := s.projects.Tree(offset, limit)
+	if err != nil {
+		writeProjectError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, page)
+}
+
+func (s *Server) handleFile(w http.ResponseWriter, r *http.Request) {
+	node, err := s.projects.File(r.PathValue("id"))
+	if err != nil {
+		writeProjectError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, node)
+}
+
+func (s *Server) handleFileContent(w http.ResponseWriter, r *http.Request) {
+	offset, err := int64Query(r, "offset", 0)
+	if err != nil || offset < 0 {
+		writeError(w, http.StatusBadRequest, "offset invalide")
+		return
+	}
+	limit, err := int64Query(r, "limit", 0)
+	if err != nil || limit < 0 {
+		writeError(w, http.StatusBadRequest, "limit invalide")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	content, err := s.projects.Content(ctx, r.PathValue("id"), offset, limit)
+	if err != nil {
+		writeProjectError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, content)
+}
+
+func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
+	query := strings.TrimSpace(r.URL.Query().Get("q"))
+	if len(query) > maxSearchQuery {
+		writeError(w, http.StatusBadRequest, "requête trop longue")
+		return
+	}
+	ext := r.URL.Query().Get("ext")
+	offset, err := intQuery(r, "offset", 0)
+	if err != nil || offset < 0 {
+		writeError(w, http.StatusBadRequest, "offset invalide")
+		return
+	}
+	limit, err := intQuery(r, "limit", 50)
+	if err != nil || limit <= 0 || limit > 200 {
+		writeError(w, http.StatusBadRequest, "limit invalide")
+		return
+	}
+	response, err := s.projects.Search(query, ext, offset, limit)
+	if err != nil {
+		writeProjectError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, response)
+}
+
+func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
+	defer cancel()
+	summary, err := s.projects.Refresh(ctx)
+	if err != nil {
+		writeProjectError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"project": summary})
+}
+
+func (s *Server) cors(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origin := r.Header.Get("Origin")
+		if localnet.AllowedOrigin(origin) {
+			if origin != "" {
+				w.Header().Set("Access-Control-Allow-Origin", origin)
+				w.Header().Set("Vary", "Origin")
+			}
+			w.Header().Set("Access-Control-Allow-Methods", "GET, PUT, POST, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+			w.Header().Set("Access-Control-Max-Age", "600")
+		}
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) logRequests(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		started := time.Now()
+		next.ServeHTTP(w, r)
+		if !strings.HasPrefix(r.URL.Path, "/ws") {
+			s.logger.Debug("http request", "method", r.Method, "path", r.URL.Path, "duration", time.Since(started))
+		}
+	})
+}
+
+func decodeJSONBody(w http.ResponseWriter, r *http.Request, destination any) error {
+	r.Body = http.MaxBytesReader(w, r.Body, maxJSONBody)
+	decoder := json.NewDecoder(r.Body)
+	if err := decoder.Decode(destination); err != nil {
+		return err
+	}
+	var extra any
+	if err := decoder.Decode(&extra); err != io.EOF {
+		return fmt.Errorf("un seul objet JSON est attendu")
+	}
+	return nil
+}
+
+func intQuery(r *http.Request, name string, fallback int) (int, error) {
+	raw := r.URL.Query().Get(name)
+	if raw == "" {
+		return fallback, nil
+	}
+	value, err := strconv.Atoi(raw)
+	if err != nil {
+		return 0, err
+	}
+	return value, nil
+}
+
+func int64Query(r *http.Request, name string, fallback int64) (int64, error) {
+	raw := r.URL.Query().Get(name)
+	if raw == "" {
+		return fallback, nil
+	}
+	value, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		return 0, err
+	}
+	return value, nil
+}
+
+func writeJSON(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(value)
+}
+
+func writeError(w http.ResponseWriter, status int, message string) {
+	writeJSON(w, status, map[string]string{"error": message})
+}
+
+func writeProjectError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, project.ErrNoProject):
+		writeError(w, http.StatusConflict, "aucun projet ouvert")
+	case errors.Is(err, project.ErrNotFound), errors.Is(err, store.ErrProjectNotFound):
+		writeError(w, http.StatusNotFound, "élément introuvable ou supprimé")
+	case errors.Is(err, project.ErrForbidden):
+		writeError(w, http.StatusForbidden, "accès refusé")
+	case errors.Is(err, project.ErrToken):
+		writeError(w, http.StatusForbidden, "token expiré ou invalide")
+	case errors.Is(err, project.ErrInvalid):
+		writeError(w, http.StatusBadRequest, err.Error())
+	case errors.Is(err, project.ErrTooLarge):
+		writeError(w, http.StatusRequestEntityTooLarge, "fichier trop volumineux")
+	case errors.Is(err, context.DeadlineExceeded):
+		writeError(w, http.StatusGatewayTimeout, "opération expirée")
+	default:
+		writeError(w, http.StatusInternalServerError, "erreur interne")
+	}
+}

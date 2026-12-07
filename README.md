@@ -1,0 +1,169 @@
+# CodeMap
+
+**CodeMap** cartographie un dossier réel de votre ordinateur comme une carte navigable : dossiers, fichiers, contenu et recherche, sans quitter le local. L'application est strictement en lecture seule.
+
+Mission 002 terminée : le moteur PixiJS de la mission 001 est maintenant alimenté par un scanner Go sécurisé, et le contenu réel des fichiers s'ouvre dans CodeMirror 6.
+
+![CodeMap avec un vrai fichier sélectionné](docs/img/mission2-file.png)
+
+## Fonctionnalités disponibles
+
+- **Scanner réel** : exploration récursive, métadonnées, identifiants stables, progression par pages.
+- **Sécurité du système de fichiers** : racine canonique, rejet des traversées et liens symboliques, validation à chaque lecture, aucune API de chemin absolu.
+- **Exclusions** : dossiers par défaut (node_modules, .git, dist…), motifs personnalisés persistés.
+- **Contenu réel** : lecture UTF-8 dans CodeMirror 6, numéros de ligne, coloration syntaxique, sélection, recherche dans le fichier.
+- **Binaires** : détection par extension, NUL, UTF-16 ou UTF-8 invalide ; jamais interprétés comme du texte.
+- **Fichiers volumineux** : lecture par blocs de 512 Kio, aperçu plafonné à 4 Mio avec bouton **Charger la suite**.
+- **Recherche** : par nom et chemin, insensible à la casse, filtre par extension, sélection et cadrage caméra.
+- **Temps réel** : fsnotify ; une modification de fichier met à jour les métadonnées sans reconstruire la carte, une création/suppression déclenche une réconciliation ciblée et un rafraîchissement de l'arbre.
+- **Persistance SQLite** : dernier projet, projets récents, exclusions, caméra, zoom, panneau.
+- **Distribution unique** : frontend compilé embarqué dans le binaire Go via embed.FS ; un seul exécutable local, loopback uniquement.
+
+La démonstration de 10 000 fichiers reste disponible via **Démo 10 000** pour tester le moteur sans ouvrir de dossier.
+
+## Démarrage
+
+Prérequis : **Node.js 22+**, **npm 10+**, **Go 1.27+**.
+
+### Exécutable unique (recommandé)
+
+Le build frontend écrit directement dans le dossier embarqué du backend.
+
+~~~bash
+cd frontend
+npm install
+npm run build
+
+cd ../backend
+go build -o codemap.exe ./cmd/codemap
+./codemap.exe
+~~~
+
+Sous Linux :
+
+~~~bash
+go build -o codemap ./cmd/codemap
+./codemap
+~~~
+
+Le binaire écoute uniquement sur **127.0.0.1:8080**, sert l'interface embarquée et ouvre le navigateur (--open=false pour désactiver).
+
+Options principales :
+
+~~~bash
+./codemap.exe --root "C:\chemin\vers\un\projet"
+./codemap.exe --open=false --addr 127.0.0.1:8080
+./codemap.exe --resume=false
+./codemap.exe --max-content-bytes 262144
+~~~
+
+Si aucun dossier n'est fourni via --root, CodeMap reprend le dernier projet enregistré. Le bouton **Projet** permet ensuite de choisir un dossier via le sélecteur natif ou de reprendre un projet récent.
+
+### Mode développement
+
+~~~bash
+# Terminal 1
+cd backend
+go run ./cmd/codemap --open=false
+
+# Terminal 2
+cd frontend
+npm install
+npm run dev
+~~~
+
+Ouvrir <http://localhost:5173>. Vite proxifie **/api** et **/ws** vers le backend local. Le mode démo fonctionne même sans backend.
+
+### Sélecteur de dossier natif
+
+- **Windows** : boîte de dialogue PowerShell/WinForms.
+- **Linux** : Zenity, puis KDialog.
+- Si aucun sélecteur graphique n'est disponible, lancer avec --root ou rouvrir un projet récent.
+
+L'API n'accepte jamais un chemin absolu envoyé par le navigateur : elle remet un jeton à usage unique après sélection native, et n'ouvre que ce jeton ou un identifiant de projet déjà approuvé.
+
+
+## Lecture et sécurité
+
+Le détail complet est dans [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) et [docs/API.md](docs/API.md).
+
+- Racine canonisée avec filepath.EvalSymlinks et vérifiée comme dossier.
+- Aucun lien symbolique suivi pendant le scan.
+- Chaque lecture vérifie chaque composant du chemin, rejette les liens, puis compare le fichier ouvert au fichier inspecté (protection contre les remplacements).
+- L'API expose uniquement des identifiants stables ; aucun endpoint n'accepte un chemin fourni par le client.
+- Le scan est strictement en lecture seule.
+- Les fichiers binaires ne sont jamais décodés.
+- Les erreurs de permission sont signalées et n'interrompent pas le reste du scan.
+
+## Exclusions par défaut
+
+Dossiers : .git, node_modules, vendor, dist, build, .next, .nuxt, coverage, __pycache__, .venv, bin, obj.
+
+Fichiers temporaires : *.tmp, *.temp, *.swp, *.swo, *~, .DS_Store, Thumbs.db, desktop.ini, ~$*, .~lock.*.
+
+Les motifs personnalisés s'ajoutent aux règles par défaut, un par ligne, depuis le dialogue **Projet**. Ils sont enregistrés en SQLite et réappliqués au redémarrage.
+
+## API locale
+
+| Méthode | Route | Rôle |
+| --- | --- | --- |
+| GET | /api/health | état, version, projet actif |
+| GET | /api/v1/projects | projets récents + projet actif |
+| POST | /api/v1/projects/pick | sélecteur natif, retourne un jeton |
+| POST | /api/v1/projects/open | ouverture par jeton ou identifiant |
+| GET | /api/v1/tree | arbre paginé |
+| GET | /api/v1/files/{id} | métadonnées d'un fichier |
+| GET | /api/v1/files/{id}/content | contenu, encodage, binaires, troncature |
+| GET | /api/v1/search | recherche nom/chemin + extension |
+| POST | /api/v1/refresh | réconciliation complète |
+| PUT | /api/v1/projects/{id}/exclusions | exclusions personnalisées |
+| GET/PUT | /api/preferences | préférences UI/caméra |
+| WS | /ws | événements projet et fichiers |
+
+Les réponses sont documentées dans [docs/API.md](docs/API.md).
+
+## Tests
+
+~~~bash
+cd frontend
+npm run typecheck
+npm test
+
+cd ../backend
+go vet ./...
+go test ./...
+~~~
+
+La suite couvre le scan, les exclusions, les identifiants stables, les traversées, les liens symboliques, les fichiers supprimés/modifiés/binaires/volumineux, le contenu progressif, la recherche, le watcher fsnotify, la persistance SQLite, l'API v1, les jetons et l'interface embarquée.
+
+## Performances
+
+Mesures locales (Intel Core Ultra 5 125U, 31,5 Go, Windows 11, Chrome 158) :
+
+- démonstration 10 000 fichiers : placement ~25–60 ms, navigation ~95 images/s, p95 frame 16,7 ms ;
+- projet réel **codemap** (114 fichiers, 35 dossiers) : scan ~5–9 ms, ouverture instantanée ;
+- grand dossier réel (**37 992 fichiers**, 4 066 dossiers, 2,2 Go) : scan **~715 ms**, page de 2 000 nœuds ~488 ms, recherche ~30 ms ;
+- contenu : blocs de 512 Kio, 4 Mio maximum côté interface, CodeMirror chargé à la demande.
+
+Détails, limites et méthodologie : [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
+
+## Limites connues
+
+- Le layout reste non incrémental : les changements structurels rechargent l'arbre et recalculent le layout, mais la caméra et la sélection sont préservées.
+- Le moteur frontend est validé à 10 000 fichiers ; le scanner backend a été mesuré sur 38 000 fichiers, sans garantie de fluidité à 100 000+.
+- La recherche porte sur les noms et chemins, pas sur le contenu.
+- La coloration de Terraform reste générique.
+- Le sélecteur natif Linux dépend de Zenity/KDialog.
+- Les liens durs ne sont pas distingués d'un fichier ordinaire ; les liens symboliques sont refusés.
+- Le tri des fichiers dépend de la locale uniquement dans la recherche locale de démonstration, pas dans le layout.
+
+## Documentation
+
+- [Architecture](docs/ARCHITECTURE.md)
+- [API](docs/API.md)
+- [Roadmap](docs/ROADMAP.md)
+- [Performances](docs/PERFORMANCE.md)
+
+## Licence
+
+[MIT](LICENSE) — CodeMap contributors, 2026.

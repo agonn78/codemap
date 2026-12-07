@@ -1,0 +1,90 @@
+import type { ReactNode } from "react";
+import type { SearchResult, SearchState } from "../features/search/useSearch";
+import { FolderIcon, GridIcon, PanelIcon, TargetIcon } from "./icons";
+import { SearchBar } from "./SearchBar";
+import styles from "./TopBar.module.css";
+
+export interface TopBarProps {
+  readonly projectName: string;
+  readonly fileCount: number;
+  readonly folderCount: number;
+  readonly mode: "demo" | "project";
+  readonly panelOpen: boolean;
+  readonly busy: boolean;
+  readonly search: SearchState;
+  readonly onTogglePanel: () => void;
+  readonly onRecenter: () => void;
+  readonly onLoadDemo: () => void;
+  readonly onOpenProject: () => void;
+  readonly onSelectSearchResult: (result: SearchResult) => void;
+}
+
+export function TopBar(props: TopBarProps): ReactNode {
+  return (
+    <header className={styles.bar}>
+      <div className={styles.brand}>
+        <span className={styles.logo} aria-hidden="true">
+          <GridIcon size={17} />
+        </span>
+        <span className={styles.wordmark}>CodeMap</span>
+      </div>
+
+      <div className={styles.divider} aria-hidden="true" />
+
+      <div className={styles.project} title={props.projectName}>
+        <span
+          className={styles.projectDot + " " + (props.mode === "project" ? styles.projectDotReal : "")}
+          aria-hidden="true"
+        />
+        <span className={styles.projectName}>{props.projectName}</span>
+        <span className={styles.projectMeta}>
+          {props.fileCount.toLocaleString("fr-FR")} fichiers ·{" "}
+          {props.folderCount.toLocaleString("fr-FR")} dossiers
+        </span>
+        <span className={styles.modeTag}>{props.mode === "project" ? "réel" : "démo"}</span>
+      </div>
+
+      <SearchBar search={props.search} onSelect={props.onSelectSearchResult} />
+
+      <div className={styles.actions}>
+        <button
+          type="button"
+          className={styles.action}
+          onClick={props.onOpenProject}
+          title="Ouvrir un dossier réel"
+        >
+          <FolderIcon size={15} />
+          <span>Projet</span>
+        </button>
+        <button
+          type="button"
+          className={styles.action}
+          onClick={props.onRecenter}
+          title="Recentrer la carte (touche F)"
+        >
+          <TargetIcon size={15} />
+          <span>Recentrer</span>
+        </button>
+        <button
+          type="button"
+          className={styles.primaryAction}
+          onClick={props.onLoadDemo}
+          disabled={props.busy}
+          title="Charger le jeu de démonstration de 10 000 fichiers"
+        >
+          <span className={styles.demoDot} aria-hidden="true" />
+          {props.busy ? "Construction…" : "Démo 10 000"}
+        </button>
+        <button
+          type="button"
+          className={styles.iconAction}
+          onClick={props.onTogglePanel}
+          aria-pressed={props.panelOpen}
+          title={props.panelOpen ? "Masquer le panneau" : "Afficher le panneau"}
+        >
+          <PanelIcon size={16} />
+        </button>
+      </div>
+    </header>
+  );
+}
