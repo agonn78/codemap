@@ -495,8 +495,9 @@ cibles natives linux/amd64 et windows/amd64 sont démarrées et vérifiées par
 Le workflow `release.yml` valide le tag (format, commit exact, appartenance à
 `main`), exécute les tests, construit windows/amd64 et linux/amd64, vérifie leur
 démarrage, produit les archives et `SHA256SUMS`, puis publie une GitHub Release.
-Un dispatch manuel est un **dry-run** et ne publie jamais. Aucun tag n'a encore
-été créé ; voir `docs/RELEASE.md`.
+Un dispatch **sans tag** est un dry-run et ne publie jamais. Un dispatch avec un
+tag explicite, ou un push de tag, publie après validation. Tags créés : `v0.1.0`
+et `v0.1.1` ; voir `docs/RELEASE.md`.
 
 ### Commandes locales équivalentes
 

@@ -10,7 +10,7 @@ sera décidée explicitement par un mainteneur.
   branches de développement. Elle teste, construit l'interface et compile les
   binaires ; elle ne publie rien.
 - **Release** (`.github/workflows/release.yml`) : déclenchée par un tag
-  `vX.Y.Z` (ou manuellement en dry-run). Elle revalide le tag, exécute les
+  `vX.Y.Z` (ou manuellement avec un tag explicite). Elle revalide le tag, exécute les
   tests, construit les plateformes publiées, vérifie leur démarrage, produit
   archives et sommes SHA256, puis crée une GitHub Release.
 
@@ -84,25 +84,25 @@ contient aussi un fichier `VERSION` avec ces informations.
 Deux possibilités :
 
 1. **Actions → release → Run workflow** :
-   - avec un tag existant (`v0.1.0`) : valide le tag et teste la chaîne
-     exacte d'une release ;
+   - avec un tag existant (`v0.1.1`) : valide le tag, teste, construit et
+     **publie** la Release ;
    - **sans tag** (champ vide) : compile et empaquette le commit courant avec
-     la version de test `0.0.0-dryrun.<hash>`.
+     la version de test `0.0.0-dryrun.<hash>`, sans publier.
    Dans les deux cas, les tests, le build, les archives, les sommes SHA256,
    les notes et l'artefact `release-assets` (archives + `SHA256SUMS` + notes)
-   sont produits. Aucune Release n'est créée.
+   sont produits.
 2. En ligne de commande, si GitHub CLI est installé et authentifié :
 
    ~~~bash
-   gh workflow run release.yml -f tag=v0.1.0   # dry-run d'un tag
+   gh workflow run release.yml -f tag=v0.1.1   # publie la release du tag
    gh workflow run release.yml                  # dry-run sans tag
    gh run list --workflow release.yml
    gh run watch
    ~~~
 
-Le mode manuel est **toujours** un dry-run. Seul un push de tag `vX.Y.Z`
-déclenche la publication. Cette règle évite qu'un dispatch manuel publie par
-erreur.
+Un dispatch **sans tag** reste un dry-run. Un dispatch avec un tag explicite,
+ou un push de tag `vX.Y.Z`, publie. Le tag doit exister, pointer sur le commit
+attendu et être atteignable depuis `main`.
 
 Un dry-run sans tag ne valide pas la règle « tag atteignable depuis main » ;
 il sert à tester la compilation, les archives, les sommes et les smoke tests.

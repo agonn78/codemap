@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Tag existant à valider (vX.Y.Z). Laisser vide pour un dry-run depuis le commit courant ; aucune Release ne sera publiée.'
+        description: 'Tag existant à valider (vX.Y.Z). Avec un tag, la release est publiée ; laisser vide pour un dry-run depuis le commit courant.'
         required: false
         default: ''
         type: string
@@ -35,7 +35,8 @@ jobs:
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
           fetch-depth: 0
           fetch-tags: true
-          persist-credentials: false
+          # `git fetch origin main` ci-dessous a besoin du jeton de lecture.
+          persist-credentials: true
       - name: Validate tag
         id: meta
         shell: bash
@@ -48,7 +49,7 @@ jobs:
           set -euo pipefail
           if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -z "$INPUT_TAG" ]; then
             # Test de la chaîne sans tag : version de dry-run explicite,
-            # jamais publiée car le job publish exige un push de tag.
+            # jamais publiée car le job publish exige un tag explicite.
             tag="dry-run"
             version="0.0.0-dryrun.$(git rev-parse --short HEAD)"
             commit="$(git rev-parse HEAD)"
@@ -304,7 +305,9 @@ jobs:
 
   publish:
     needs: [validate, finalize]
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: >-
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'workflow_dispatch' && inputs.tag != '')
     timeout-minutes: 15
     runs-on: ubuntu-latest
     environment: release
