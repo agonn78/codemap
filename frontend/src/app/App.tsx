@@ -6,6 +6,7 @@ import { MapCanvas } from "../components/MapCanvas";
 import { Minimap } from "../components/Minimap";
 import { ZoomHud } from "../components/ZoomHud";
 import { SidePanel } from "../components/SidePanel";
+import { CodeOverlay } from "../components/CodeOverlay";
 import { ProjectDialog } from "../components/ProjectDialog";
 import type { SearchResult } from "../features/search/useSearch";
 import { useSearch } from "../features/search/useSearch";
@@ -39,6 +40,8 @@ export function App(): ReactNode {
   const [snapshot, setSnapshot] = useState<MapSnapshot | null>(null);
   const [selection, setSelection] = useState<MapSelection | null>(null);
   const [revealLine, setRevealLine] = useState<{ fileId: string; line: number } | null>(null);
+  const [engine, setEngine] = useState<MapEngine | null>(null);
+  const [activatedId, setActivatedId] = useState<string | null>(null);
   const [panelOpen, setPanelOpen] = useState(() => window.innerWidth > 1080);
   const [ready, setReady] = useState(false);
   const [layoutBusy, setLayoutBusy] = useState(false);
@@ -63,8 +66,9 @@ export function App(): ReactNode {
   const mode = workspace.mode;
   const project = workspace.project;
 
-  const handleEngineReady = useCallback((engine: MapEngine | null) => {
-    engineRef.current = engine;
+  const handleEngineReady = useCallback((next: MapEngine | null) => {
+    engineRef.current = next;
+    setEngine(next);
   }, []);
 
   const handleLayout = useCallback((nextLayout: LayoutResult, nextDataset: CodeMapDataset) => {
@@ -77,6 +81,7 @@ export function App(): ReactNode {
 
   const handleSelection = useCallback((next: MapSelection | null) => {
     setSelection(next);
+    setActivatedId((current) => (current && next && current === next.id ? current : null));
   }, []);
 
   const handleError = useCallback((message: string) => {
@@ -112,6 +117,7 @@ export function App(): ReactNode {
   const selectSearchResult = useCallback(
     (result: SearchResult) => {
       engineRef.current?.focusNode(result.id);
+      setActivatedId(result.id);
       if (result.line) setRevealLine({ fileId: result.id, line: result.line });
       else setRevealLine(null);
       if (window.innerWidth > 760) setPanelOpen(true);
@@ -243,8 +249,26 @@ export function App(): ReactNode {
             onSelection={handleSelection}
             onLayout={handleLayout}
             onLayoutStatus={setLayoutBusy}
+            onActivate={(next) => {
+              if (next.kind === "file") setActivatedId(next.id);
+            }}
             onError={handleError}
             onEngineReady={handleEngineReady}
+          />
+          <CodeOverlay
+            engine={engine}
+            dataset={dataset}
+            selection={selection}
+            activatedId={activatedId}
+            readingLine={
+              revealLine && revealLine.fileId === selection?.id ? revealLine.line : null
+            }
+            panelOpen={panelOpen}
+            onCloseReading={() => {
+              engineRef.current?.select(null);
+              setActivatedId(null);
+              setRevealLine(null);
+            }}
           />
           <ZoomHud
             snapshot={snapshot}
@@ -331,8 +355,11 @@ export function App(): ReactNode {
           selected={selectedNode}
           project={project}
           mode={mode}
-          revealLine={revealLine}
-          onRevealLine={(fileId, line) => setRevealLine({ fileId, line })}
+          onRevealLine={(fileId, line) => {
+            engineRef.current?.focusNode(fileId);
+            setActivatedId(fileId);
+            setRevealLine({ fileId, line });
+          }}
           backend={backend}
           onOpenProject={() => {
             setProjectDialogOpen(true);
@@ -342,6 +369,7 @@ export function App(): ReactNode {
           onFocusSelected={focusSelected}
           onClearSelection={() => {
             engineRef.current?.select(null);
+            setActivatedId(null);
             setRevealLine(null);
           }}
         />

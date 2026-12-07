@@ -1,0 +1,16 @@
+.tok-keyword { color: #c792ea; }
+.tok-string { color: #a3d18a; }
+.tok-comment { color: #5f7186; font-style: italic; }
+.tok-number { color: #d8a36a; }
+.tok-atom { color: #e0b060; }
+.tok-function { color: #6cb6ff; }
+.tok-type { color: #e5c07b; }
+.tok-property { color: #9cc4e4; }
+.tok-variable { color: #c3d0df; }
+.tok-operator { color: #8aa0b8; }
+.tok-punctuation { color: #7f8ea3; }
+.tok-meta { color: #8a9bb0; }
+.tok-link { color: #6cb6ff; text-decoration: underline; }
+.tok-emphasis { font-style: italic; }
+.tok-strong { font-weight: 600; }
+.tok-invalid { color: #e06c75; text-decoration: underline wavy; }

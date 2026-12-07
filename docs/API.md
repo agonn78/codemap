@@ -265,6 +265,43 @@ Renvoie l'état de l'index du projet actif (voir `SEARCH.md`).
 Vide l'index du projet actif et relance une indexation complète. Réponse 202 avec
 l'état `indexing`.
 
+## Contenu groupé pour la carte
+
+### POST /api/v1/files/content
+
+Utilisé par la couche de code de la carte pour afficher les premières lignes de
+plusieurs fichiers visibles en une requête.
+
+~~~json
+{ "ids": ["f_...", "f_..."], "maxLines": 48 }
+~~~
+
+Limites : 40 identifiants, 400 lignes, 96 Kio par fichier, 1,5 Mio par lot,
+délai serveur 8 s. Les erreurs sont par fichier, jamais globales :
+
+~~~json
+{
+  "items": [
+    {
+      "id": "f_...",
+      "path": "src/main.ts",
+      "language": "TypeScript",
+      "content": "import ...",
+      "encoding": "utf-8",
+      "binary": false,
+      "truncated": true,
+      "size": 19204,
+      "lines": 48
+    },
+    { "id": "f_missing", "path": "", "content": "", "encoding": "", "binary": false, "truncated": false, "size": 0, "lines": 0, "error": "not_found" }
+  ]
+}
+~~~
+
+Le contenu est coupé aux limites de lignes, jamais au milieu d'un caractère
+UTF-8. Les fichiers binaires renvoient `binary: true` sans contenu. Le mode
+lecture utilise `GET /api/v1/files/{id}/content` par blocs de 256 Kio.
+
 ## Intelligence de code
 
 ### GET /api/v1/files/{id}/symbols

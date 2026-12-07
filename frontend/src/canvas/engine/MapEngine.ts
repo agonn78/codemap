@@ -24,6 +24,7 @@ export interface MapEngineCallbacks {
   readonly onSelection: (selection: MapSelection | null) => void;
   readonly onLayout: (layout: LayoutResult, dataset: CodeMapDataset) => void;
   readonly onLayoutStatus?: (busy: boolean) => void;
+  readonly onActivate?: (selection: MapSelection) => void;
   readonly onError: (message: string) => void;
 }
 
@@ -32,6 +33,16 @@ export interface MapEngineOptions {
   readonly useLayoutWorker?: boolean;
   readonly maxDevicePixelRatio?: number;
 }
+
+/** One rendered frame, delivered synchronously after the PixiJS render pass. */
+export interface MapFrame {
+  readonly camera: import("../../types").CameraState;
+  readonly profile: LodProfile;
+  readonly files: readonly FileBox[];
+  readonly folders: readonly FolderBox[];
+}
+
+export type FrameListener = (frame: MapFrame) => void;
 
 export interface DatasetLoadOptions {
   readonly preserveCamera?: boolean;
@@ -82,6 +93,7 @@ export class MapEngine {
   private hoveredId: string | null = null;
   private selection: MapSelection | null = null;
   private layoutRequestId = 0;
+  private readonly frameListeners = new Set<FrameListener>();
 
   constructor(
     private readonly host: HTMLElement,
@@ -297,6 +309,27 @@ export class MapEngine {
     return this.camera;
   }
 
+  /**
+   * Subscribes to the render loop. Listeners run after PixiJS has drawn the
+   * frame, which makes them the right place to position a DOM overlay. The
+   * callback is synchronous: keep it cheap and do not allocate per frame.
+   */
+  onFrame(listener: FrameListener): () => void {
+    this.frameListeners.add(listener);
+    return () => {
+      this.frameListeners.delete(listener);
+    };
+  }
+
+  /** Visible file boxes from the last render pass (margin culling included). */
+  getVisibleFiles(): readonly FileBox[] {
+    return this.visibleFiles;
+  }
+
+  getProfile(): LodProfile {
+    return this.profile;
+  }
+
   setCameraState(state: CameraStateInput): void {
     if (
       !Number.isFinite(state.x) ||
@@ -363,6 +396,16 @@ export class MapEngine {
       this.chunksVisible = result.chunksVisible;
       this.dirty = false;
       updated = true;
+    }
+
+    if (updated && this.frameListeners.size > 0 && this.layout) {
+      const frame: MapFrame = {
+        camera: this.camera.snapshot(),
+        profile: this.profile,
+        files: this.visibleFiles,
+        folders: this.visibleFolders,
+      };
+      for (const listener of this.frameListeners) listener(frame);
     }
 
     if (updated || now - this.lastSnapshotAt >= 600) {
@@ -453,6 +496,7 @@ export class MapEngine {
   private handleDoubleTap = (screen: Vec2): void => {
     const hit = this.hitTest(screen);
     if (hit) {
+      this.callbacks.onActivate?.(this.selectionFor(hit.id, hit.kind));
       this.focusNode(hit.id);
       return;
     }

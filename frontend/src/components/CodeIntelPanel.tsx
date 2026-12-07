@@ -44,9 +44,9 @@ export function CodeIntelPanel(props: CodeIntelPanelProps): ReactNode {
       .then(([symbols, dependencies, graph]) => {
         if (cancelled) return;
         setState({
-          symbols: symbols.symbols,
-          dependencies: dependencies.dependencies,
-          graph,
+          symbols: symbols.symbols ?? [],
+          dependencies: dependencies.dependencies ?? [],
+          graph: graph && graph.nodes ? graph : null,
           loading: false,
           error: null,
         });
@@ -80,6 +80,7 @@ export function CodeIntelPanel(props: CodeIntelPanelProps): ReactNode {
       </section>
     );
   }
+  const graphNodes = state.graph?.nodes ?? [];
   if (state.symbols.length === 0 && state.dependencies.length === 0) {
     return null;
   }
@@ -161,7 +162,7 @@ export function CodeIntelPanel(props: CodeIntelPanelProps): ReactNode {
         </>
       ) : null}
 
-      {state.graph && state.graph.nodes.length > 1 ? (
+      {state.graph && graphNodes.length > 1 ? (
         <MiniGraph graph={state.graph} onReveal={props.onRevealLine} />
       ) : null}
     </section>

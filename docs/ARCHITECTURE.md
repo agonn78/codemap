@@ -397,3 +397,25 @@ Deux niveaux : dossiers par défaut et motifs personnalisés.
   chemin) avant d'être renvoyés au client.
 - L'index est reconstructible : une base supprimée ou corrompue est recréée sans
   toucher aux projets ni aux préférences.
+
+
+## Mission 008 — code dans la carte
+
+- `MapEngine.onFrame` publie une frame après le rendu PixiJS, uniquement quand la
+  scène change. Aucun état React n'intervient dans l'animation.
+- `CodeOverlayController` (DOM impératif) projette les rectangles fichiers avec
+  la formule exacte de la caméra, réutilise un pool de 36 surfaces et applique un
+  LOD par taille écran.
+- `highlight.ts` tokenise avec le parseur Lezer de CodeMirror et produit du HTML
+  échappé avec des classes stables ; `languages.ts` centralise la correspondance
+  langage → parseur pour la carte et l'éditeur.
+- `ReadingSurface` crée l'unique instance CodeMirror de la carte : lecture seule,
+  numéros de ligne, défilement vertical/horizontal, révélations de ligne.
+- `POST /api/v1/files/content` fournit les premières lignes de plusieurs fichiers
+  avec des budgets stricts ; le mode lecture charge la suite par blocs.
+- Les datasets de démonstration utilisent `demoCode.ts`, un générateur
+  déterministe de contenu synthétique par langage.
+- Le panneau latéral ne rend plus le contenu : métadonnées, symboles et
+  dépendances. Les composants de visionneuse ont été retirés.
+- Le budget de rendu (3 nouveaux contenus par frame) et les caches LRU bornent à
+  la fois les nœuds DOM, la mémoire et le coût par frame.

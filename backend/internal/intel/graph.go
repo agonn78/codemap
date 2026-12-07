@@ -120,7 +120,7 @@ func BuildGraph(files []FileRef, entries []StoredImport, focus, direction string
 		}
 	}
 
-	result := DependencyGraph{Focus: start, Direction: direction, Depth: depth}
+	result := DependencyGraph{Focus: start, Direction: direction, Depth: depth, Nodes: []GraphNode{}, Edges: []GraphEdge{}}
 	keys := make([]string, 0, len(selected))
 	for id := range selected {
 		if _, ok := nodes[id]; ok {

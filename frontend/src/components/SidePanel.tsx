@@ -10,7 +10,6 @@ import type { LayoutResult } from "../types/layout";
 import { fileKindCss, FILE_KIND_LABELS } from "../canvas/renderer/theme";
 import { formatBytes, formatNumber } from "../utils/format";
 import { CloseIcon, DatabaseIcon, FileIcon, FolderIcon, TargetIcon } from "./icons";
-import { ProjectFileContent } from "./ProjectFileContent";
 import { CodeIntelPanel } from "./CodeIntelPanel";
 const MetadataView = lazy(() =>
   import("./MetadataView").then((module) => ({ default: module.MetadataView })),
@@ -26,7 +25,6 @@ export interface SidePanelProps {
   readonly selected: CodeMapNode | null;
   readonly project: ProjectSummary | null;
   readonly mode: "demo" | "project";
-  readonly revealLine: { readonly fileId: string; readonly line: number } | null;
   readonly onRevealLine: (fileId: string, line: number) => void;
   readonly backend: BackendStatus;
   readonly onOpenProject: () => void;
@@ -94,7 +92,6 @@ export function SidePanel(props: SidePanelProps): ReactNode {
             metadata={metadata}
             dataset={props.dataset}
             project={props.project}
-            revealLine={props.revealLine}
             onRevealLine={props.onRevealLine}
             onFocus={props.onFocusSelected}
             onClear={props.onClearSelection}
@@ -236,7 +233,6 @@ function SelectedDetails(props: {
   metadata: string;
   dataset: CodeMapDataset | null;
   project: ProjectSummary | null;
-  revealLine: { readonly fileId: string; readonly line: number } | null;
   onRevealLine: (fileId: string, line: number) => void;
   onFocus: () => void;
   onClear: () => void;
@@ -283,20 +279,6 @@ function SelectedDetails(props: {
 
       {props.node.type === "file" ? (
         <>
-          <div className={styles.metadataHead}>
-            <SectionTitle>Contenu</SectionTitle>
-            <span className={styles.missionTag}>
-              {props.project ? "lecture seule" : "démonstration"}
-            </span>
-          </div>
-          <ProjectFileContent
-            file={props.node}
-            dataset={props.dataset}
-            project={props.project}
-            revealLine={
-              props.revealLine?.fileId === props.node.id ? props.revealLine.line : undefined
-            }
-          />
           {props.project ? (
             <CodeIntelPanel fileId={props.node.id} onRevealLine={props.onRevealLine} />
           ) : null}

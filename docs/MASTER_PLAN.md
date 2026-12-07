@@ -98,3 +98,24 @@ Livré : tests de traversée de chemin et d'évasion par symlink, vérifications
 lecture seule, bornes de longueur de requête et de regex, échappement des
 requêtes FTS, rendu des extraits en texte brut, isolation de l'index, exécution
 des tests avec `-race`, et `docs/SECURITY.md` décrivant le modèle de menace.
+
+## Mission 008 — code dans la carte
+
+- Couche DOM au-dessus de PixiJS, alimentée par une frame callback synchrone
+  (`MapEngine.onFrame`) : chaque surface suit exactement la caméra (écart
+  mesuré ≤ 0,25 px).
+- LOD par taille écran : noms seuls, snippets, lignes numérotées, puis surface
+  de lecture CodeMirror pour le fichier sélectionné ou activé au double-clic.
+- Virtualisation stricte : pool de 36 surfaces, une seule instance CodeMirror,
+  caches LRU (240 prévisualisations, 200 surlignages), budget de 3 nouveaux
+  contenus par frame, 48 lignes d'aperçu.
+- Coloration par les parseurs Lezer de CodeMirror (classes stables, HTML échappé),
+  langages existants conservés.
+- `POST /api/v1/files/content` fournit les premières lignes de plusieurs fichiers
+  avec des budgets stricts ; la lecture complète se fait par blocs.
+- Démonstration : générateur déterministe de code synthétique par langage.
+- Panneau latéral : uniquement métadonnées, symboles et dépendances ; les
+  composants de visionneuse ont été supprimés.
+- Validation navigateur : 100/1 000/20 000 lignes, binaire, lignes longues,
+  redimensionnement, panneau, zooms rapides, 100k et 500k expérimental avec
+  p95 16,7 ms et captures dans `docs/img/mission8-*.png`.

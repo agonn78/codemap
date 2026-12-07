@@ -59,6 +59,17 @@
 - [x] Tests backend avec `-race`, régression complète frontend/backend.
 - [x] Documentation du modèle de menace et des risques résiduels.
 
+## Mission 008 — code dans la carte (terminée)
+
+- [x] Surfaces de code DOM synchronisées avec la caméra PixiJS.
+- [x] LOD progressif : noms, snippets, numéros de ligne, lecture CodeMirror.
+- [x] Virtualisation : 36 surfaces, un seul éditeur, caches LRU, budget de rendu.
+- [x] Coloration syntaxique par les parseurs Lezer de CodeMirror.
+- [x] Endpoint batch de contenu et générateur de contenu de démonstration.
+- [x] Panneau latéral limité aux métadonnées, symboles et dépendances.
+- [x] Validation navigateur 100/1 000/20 000 lignes, binaire, lignes longues,
+      redimensionnement, 100k et 500k expérimental, captures et mesures.
+
 ## Exploration avancée (suite)
 
 - Recherche dans le contenu, index local sans cloud.

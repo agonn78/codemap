@@ -2,11 +2,13 @@
 
 **CodeMap** cartographie un dossier réel de votre ordinateur comme une carte navigable : dossiers, fichiers, contenu et recherche, sans quitter le local. L'application est strictement en lecture seule.
 
-Missions 003 à 005 terminées : cartes de 100 000+ fichiers avec layout
-incrémental en Web Worker, recherche plein texte locale (FTS5) et intelligence
-syntaxique (symboles, imports, graphe de dépendances).
+Missions 003 à 008 terminées : cartes de 100 000+ fichiers, recherche plein
+texte locale (FTS5), intelligence syntaxique et **code affiché directement dans
+les rectangles de la carte**, avec une surface de lecture CodeMirror intégrée.
 
 ![CodeMap avec un vrai fichier sélectionné](docs/img/mission2-file.png)
+
+![Code affiché directement dans la carte](docs/img/mission8-mid.png)
 
 ## Fonctionnalités disponibles
 
@@ -19,6 +21,7 @@ syntaxique (symboles, imports, graphe de dépendances).
 - **Recherche** : par nom et chemin, ou dans le contenu indexé (tokens, phrase, regex), extraits et navigation à la ligne.
 - **Intelligence de code** : symboles et imports par fichier, recherche de symboles, mini-graphe de dépendances ; AST Go exact, analyse lexicale déclarée pour les autres langages.
 - **Très grandes cartes** : 100 000 à 500 000 fichiers, layout incrémental stable, calcul en Web Worker, rendu différentiel.
+- **Code dans la carte** : snippets colorés par langage dès que la tuile est lisible, numéros de ligne au zoom, surface de lecture CodeMirror avec défilement vertical/horizontal. Un double-clic ouvre la lecture ; le panneau latéral ne sert plus qu'aux métadonnées, symboles et dépendances.
 - **Temps réel** : fsnotify ; une modification de fichier met à jour les métadonnées sans reconstruire la carte, une création/suppression déclenche une réconciliation ciblée et un rafraîchissement de l'arbre.
 - **Persistance SQLite** : dernier projet, projets récents, exclusions, caméra, zoom, panneau.
 - **Distribution unique** : frontend compilé embarqué dans le binaire Go via embed.FS ; un seul exécutable local, loopback uniquement.

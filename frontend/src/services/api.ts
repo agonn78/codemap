@@ -1,4 +1,5 @@
 import type {
+  BatchContentResponse,
   ContentResponse,
   ContentSearchResponse,
   DependencyGraph,
@@ -108,6 +109,20 @@ export function fetchTreePage(offset: number, limit = 2_000): Promise<TreePage> 
     "/api/v1/tree?offset=" + encodeURIComponent(String(offset)) + "&limit=" + encodeURIComponent(String(limit)),
     undefined,
     30_000,
+  );
+}
+
+export function fetchBatchContent(
+  ids: readonly string[],
+  maxLines = 40,
+): Promise<BatchContentResponse> {
+  return requestJson<BatchContentResponse>(
+    "/api/v1/files/content",
+    {
+      method: "POST",
+      body: JSON.stringify({ ids, maxLines }),
+    },
+    12_000,
   );
 }
 

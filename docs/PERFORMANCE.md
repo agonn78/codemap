@@ -269,3 +269,53 @@ prétendent pas représenter 100k fichiers indexés.
 
 Une mesure à grande échelle de l'indexation reste à produire séparément ; elle
 dépend du disque et du nombre de fichiers texte du dépôt.
+
+
+## Mission 008 — surfaces de code dans la carte
+
+Méthode : Chrome (OpenCode Browser), fenêtre 829 × 636, pan simulé par
+`requestAnimationFrame` (4 à 7 px par frame), mesures `performance.now()`,
+compteurs du contrôleur (`window.__codemapOverlay.getStats()`).
+
+### Avant / après (même dataset de 246 fichiers réels)
+
+| Scénario | Surfaces | Frame p95 | Frames > 20 ms | Tick overlay p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Vue éloignée, aucune surface | 0 | 16,7 ms | 0 / 120 | 0,1 ms |
+| Zoom 0,5, snippets + code | 36 | 16,7 ms | 0 / 150 | 0,8 ms |
+| Zoom 1,2, numéros de ligne | 12 | 16,7 ms | 0 / 180 | 0,5 ms |
+| Zoom rapide (wheel) | 30 | 16,8 ms | 0 / 90 | — |
+
+Le coût de l'overlay est donc absorbé dans le budget 60 Hz : la frame p95 reste
+identique avec ou sans code visible. Le rendu statique coûte 0,8 ms p95 lorsque
+les contenus sont en cache, et jusqu'à 4 ms p95 quand de nouveaux fichiers
+entrent en scène.
+
+### Démonstrations à grande échelle (contenu synthétique)
+
+| Dataset | Surfaces | Frame p95 | Frames > 33 ms | Tick overlay p95 | Tas | Nœuds DOM |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 000 | 36 | 16,7 ms | 1 / 150 | 4,1 ms | ~292 Mo* | ~2 058 |
+| 500 000 (expérimental) | 32 | 16,7 ms | 1 / 90 | 3,4 ms | ~449 Mo | ~990 |
+
+* Après plusieurs rechargements de la démo ; la base 100k de la mission 003
+était de 112,5 Mo. Le budget de 3 nouveaux contenus par frame évite les rafales
+de tokenisation ; le reste est complété par des frames rAF successives.
+
+### Lecture et défilement
+
+- 100 lignes : rendu intégral immédiat.
+- 1 000 lignes : 1 001 lignes CodeMirror, `scrollHeight` 17 084 px.
+- 20 000 lignes (558 Kio) : 3 blocs de 256 Kio, 9 237 → 18 355 → 20 001 lignes,
+  puis `fichier complet`.
+- Lignes longues : `scrollWidth` 2 931 px pour 357 px visibles, défilement
+  horizontal effectif.
+
+### Alignement et redimensionnement
+
+- Écart maximal entre une surface DOM et la projection caméra : 0,25 px
+  (36 surfaces).
+- Redimensionnement de la zone carte 829 → 620 → 829 px : même écart, recalcul
+  immédiat via `ResizeObserver` et `onFrame`.
+- Ouverture/fermeture du panneau : la carte de lecture passe de 369 à 560 px et
+  reste dans la zone visible.

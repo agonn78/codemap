@@ -219,3 +219,20 @@ export interface DependencyGraph {
   readonly edges: readonly DependencyGraphEdge[];
   readonly truncated: boolean;
 }
+
+export interface BatchContentItem {
+  readonly id: string;
+  readonly path: string;
+  readonly language?: string;
+  readonly content: string;
+  readonly encoding: string;
+  readonly binary: boolean;
+  readonly truncated: boolean;
+  readonly size: number;
+  readonly lines: number;
+  readonly error?: string;
+}
+
+export interface BatchContentResponse {
+  readonly items: readonly BatchContentItem[];
+}

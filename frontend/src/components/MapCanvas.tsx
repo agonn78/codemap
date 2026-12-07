@@ -17,6 +17,7 @@ export interface MapCanvasProps {
   readonly onSelection: (selection: MapSelection | null) => void;
   readonly onLayout: (layout: LayoutResult, dataset: CodeMapDataset) => void;
   readonly onLayoutStatus: (busy: boolean) => void;
+  readonly onActivate: (selection: MapSelection) => void;
   readonly onError: (message: string) => void;
   readonly onEngineReady: (engine: MapEngine | null) => void;
 }
@@ -40,6 +41,7 @@ export function MapCanvas(props: MapCanvasProps): ReactNode {
       onSelection: (selection) => callbacksRef.current.onSelection(selection),
       onLayout: (layout, dataset) => callbacksRef.current.onLayout(layout, dataset),
       onLayoutStatus: (busy) => callbacksRef.current.onLayoutStatus(busy),
+      onActivate: (selection) => callbacksRef.current.onActivate(selection),
       onError: (message) => callbacksRef.current.onError(message),
     });
     engineRef.current = engine;

@@ -77,6 +77,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/tree", s.handleTree)
 	mux.HandleFunc("GET /api/v1/files/{id}", s.handleFile)
 	mux.HandleFunc("GET /api/v1/files/{id}/content", s.handleFileContent)
+	mux.HandleFunc("POST /api/v1/files/content", s.handleBatchContent)
 	mux.HandleFunc("GET /api/v1/search", s.handleSearch)
 	mux.HandleFunc("GET /api/v1/search/content", s.handleContentSearch)
 	mux.HandleFunc("GET /api/v1/files/{id}/symbols", s.handleFileSymbols)
