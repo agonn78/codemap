@@ -151,20 +151,27 @@ func collectEntries(o options, base string) ([]archiveEntry, error) {
 	}
 	docsDir := filepath.Join(o.root, "docs")
 	if info, err := os.Stat(docsDir); err == nil && info.IsDir() {
-		docs, readErr := os.ReadDir(docsDir)
-		if readErr != nil {
-			return nil, fmt.Errorf("read docs: %w", readErr)
-		}
-		for _, doc := range docs {
-			if doc.IsDir() || filepath.Ext(doc.Name()) != ".md" {
-				continue
+		walkErr := filepath.WalkDir(docsDir, func(current string, entry fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if entry.IsDir() {
+				return nil
+			}
+			relative, err := filepath.Rel(docsDir, current)
+			if err != nil {
+				return err
 			}
 			entries = append(entries, fileEntry(
-				path.Join(base, "docs", doc.Name()),
-				filepath.Join(docsDir, doc.Name()),
+				path.Join(base, "docs", filepath.ToSlash(relative)),
+				current,
 				0o644,
 				false,
 			))
+			return nil
+		})
+		if walkErr != nil {
+			return nil, fmt.Errorf("read docs: %w", walkErr)
 		}
 	}
 	for _, entry := range entries {

@@ -137,9 +137,9 @@ Une Release n'est publiée que si toutes les étapes précédentes réussissent.
 - `SHA256SUMS`
 
 Chaque archive contient le binaire, `README.md`, `LICENSE`,
-`THIRD_PARTY_NOTICES.md`, `INSTALLATION.md` et `VERSION`. Le nom de l'archive
-ne contient pas le numéro de version : la version est dans le tag, la Release et
-le fichier `VERSION`.
+`THIRD_PARTY_NOTICES.md`, `INSTALLATION.md`, `VERSION` et un dossier `docs/`
+avec la documentation et les captures. Le nom de l'archive ne contient pas le numéro de
+version : la version est dans le tag, la Release et le fichier `VERSION`.
 
 ## Notes de version
 

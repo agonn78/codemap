@@ -200,10 +200,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tar -tzf dist/codemap-linux-amd64.tar.gz | grep -qx 'codemap-linux-amd64/codemap'
-          tar -tzf dist/codemap-linux-amd64.tar.gz | grep -qx 'codemap-linux-amd64/README.md'
-          tar -tzf dist/codemap-linux-amd64.tar.gz | grep -qx 'codemap-linux-amd64/INSTALLATION.md'
-          tar -tzf dist/codemap-linux-amd64.tar.gz | grep -qx 'codemap-linux-amd64/VERSION'
+          listing="$(tar -tzf dist/codemap-linux-amd64.tar.gz)"
+          for entry in \
+            'codemap-linux-amd64/codemap' \
+            'codemap-linux-amd64/README.md' \
+            'codemap-linux-amd64/INSTALLATION.md' \
+            'codemap-linux-amd64/VERSION'; do
+            printf '%s\n' "$listing" | grep -qx "$entry"
+          done
           (cd dist && sha256sum -c codemap-linux-amd64.tar.gz.sha256)
       - name: Verify Windows archive
         if: matrix.goos == 'windows'

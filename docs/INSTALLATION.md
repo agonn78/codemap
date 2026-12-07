@@ -26,7 +26,7 @@ plateforme et le fichier `SHA256SUMS`. Les archives contiennent :
 - `THIRD_PARTY_NOTICES.md` ;
 - `INSTALLATION.md` ;
 - `VERSION` (version, commit source, date de compilation, plateforme) ;
-- `docs/` (documentation Markdown ; les captures ne sont pas incluses).
+- `docs/` (documentation et captures d'écran).
 
 Aucun code source, `node_modules` ou fichier temporaire n'est inclus.
 
