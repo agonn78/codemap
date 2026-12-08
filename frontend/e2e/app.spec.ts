@@ -14,9 +14,12 @@ test.describe("démarrage et démonstration", () => {
 
     await expect(page.getByText("CodeMap", { exact: true })).toBeVisible();
     await expect(page.getByRole("banner").getByText("atlas-platform")).toBeVisible();
-    await expect(page.getByRole("button", { name: /Démo/ })).toContainText(
-      DEMO_FILES.toLocaleString("fr-FR"),
-    );
+    await page.getByRole("button", { name: "Projet", exact: true }).click();
+    await expect(
+      page.getByRole("menuitem", { name: /Charger la démonstration/ }),
+    ).toContainText(DEMO_FILES.toLocaleString("fr-FR"));
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("menu")).toHaveCount(0);
 
     const canvas = page.locator("canvas.codemap-canvas");
     await expect(canvas).toHaveAttribute("role", "application");
@@ -60,10 +63,16 @@ test.describe("recherche et lecture", () => {
     await visibleDialogs.first().getByRole("button", { name: "Réduire la lecture" }).click();
     await expect(dock).toContainText("1 réduite");
     await expect(visibleDialogs).toHaveCount(1);
+    // Minimised windows release their CodeMirror view; only live windows keep one.
+    const readingEditors = page.locator(
+      '[role="dialog"][aria-label^="Lecture de "] .cm-editor',
+    );
+    await expect(readingEditors).toHaveCount(1);
 
     // Restore the minimised window from its dock tab.
     await dock.getByRole("button", { name: /^Ouvrir CanvasView/ }).click();
     await expect(visibleDialogs).toHaveCount(2);
+    await expect(readingEditors).toHaveCount(2);
     await expect(dock).not.toContainText("réduite");
 
     // Tile both windows side by side. WebKit applies the new transforms on
@@ -151,6 +160,39 @@ test.describe("comparaison et configuration", () => {
   });
 });
 
+test.describe("rendu instancié expérimental", () => {
+  test("affiche, recolore et change de thème avec le renderer instancié", async ({ page }) => {
+    await loadDemo(page, DEMO_FILES, "&renderer=instanced");
+    const canvas = page.locator("canvas.codemap-canvas");
+    await expect(canvas).toHaveAttribute("data-renderer", "instanced");
+    await expect(page.getByText("Erreur locale")).toHaveCount(0);
+
+    const legend = await openLegend(page);
+    await legend
+      .getByRole("group", { name: "Mode de couleur de la carte" })
+      .getByRole("button", { name: "Colorer la carte par taille" })
+      .click();
+    await expect(legend.getByText("petit → grand")).toBeVisible();
+
+    await page.getByRole("button", { name: "Ouvrir la configuration" }).click();
+    const settings = page.getByRole("dialog", { name: "Configuration" });
+    await settings.getByRole("button", { name: "Clair" }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+    await settings.getByRole("button", { name: "Système" }).click();
+    await page.keyboard.press("Escape");
+    await expect(page.getByText("Erreur locale")).toHaveCount(0);
+  });
+});
+
+test.describe("rendu graphique historique", () => {
+  test("force le rendu Graphics avec ?renderer=graphics", async ({ page }) => {
+    await loadDemo(page, DEMO_FILES, "&renderer=graphics");
+    const canvas = page.locator("canvas.codemap-canvas");
+    await expect(canvas).toHaveAttribute("data-renderer", "graphics");
+    await expect(page.getByText("Erreur locale")).toHaveCount(0);
+  });
+});
+
 test.describe("légende et modes de couleur", () => {
   test("ouvre la légende et change le mode de couleur", async ({ page }) => {
     await loadDemo(page);
@@ -208,5 +250,33 @@ test.describe("panneau Git", () => {
     await panel.getByRole("button", { name: /src\/main\.go/ }).click();
     await expect(panel.locator("pre")).toContainText("E2E: working tree change");
     await expect(panel.getByText("Travail", { exact: true })).toBeVisible();
+  });
+});
+test.describe("typographie du code", () => {
+  test("change la police, la taille et l'interligne des fichiers", async ({ page }) => {
+    await loadDemo(page);
+    await page.getByRole("button", { name: "Ouvrir la configuration" }).click();
+    const settings = page.getByRole("dialog", { name: "Configuration" });
+    await expect(settings).toBeVisible();
+
+    await settings.getByRole("combobox", { name: "Police" }).selectOption("jetbrains");
+    const size = settings.locator("#settings-code-font-size");
+    await size.evaluate((element) => {
+      const input = element as HTMLInputElement;
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(input, "16");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const preview = settings.getByLabel("Aperçu de la police du code");
+    await expect(preview).toHaveCSS("font-size", "16px");
+    await expect(preview).toHaveCSS("font-family", /JetBrains Mono/);
+    await page.keyboard.press("Escape");
+    await expect(settings).toBeHidden();
+
+    await openFileBySearch(page, "CanvasView");
+    const scroller = readingDialogs(page).first().locator(".cm-scroller");
+    await expect(scroller).toHaveCSS("font-size", "16px");
+    await expect(scroller).toHaveCSS("font-family", /JetBrains Mono/);
   });
 });

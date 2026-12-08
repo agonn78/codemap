@@ -48,10 +48,14 @@ type Manager struct {
 	indexWG     sync.WaitGroup
 	indexClosed bool
 
-	scanMu   sync.Mutex
-	mu       sync.RWMutex
-	active   *Snapshot
-	revision uint64
+	scanMu     sync.Mutex
+	mu         sync.RWMutex
+	active     *Snapshot
+	revision   uint64
+	intelEpoch uint64
+
+	relationsMu    sync.Mutex
+	relationsCache *relationsCacheEntry
 
 	watcher *watcher.Watcher
 

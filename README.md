@@ -17,12 +17,16 @@ les rectangles de la carte**, avec une surface de lecture CodeMirror intégrée.
 - **Exclusions** : dossiers par défaut (node_modules, .git, dist…), motifs personnalisés persistés.
 - **Contenu réel** : lecture UTF-8 dans CodeMirror 6, numéros de ligne, coloration syntaxique, sélection, recherche dans le fichier.
 - **Binaires** : détection par extension, NUL, UTF-16 ou UTF-8 invalide ; jamais interprétés comme du texte.
+- **Typographie du code** : police locale ou personnalisée, taille, interligne et ligatures configurables avec aperçu. S'applique aux fenêtres de lecture, aux diffs et aux aperçus.
 - **Fichiers volumineux** : lecture par blocs de 256 Kio, aperçu plafonné à 4 Mio avec bouton **Charger la suite**.
 - **Recherche** : par nom et chemin, ou dans le contenu indexé (tokens, phrase, regex), extraits et navigation à la ligne.
-- **Intelligence de code** : symboles et imports par fichier, recherche de symboles, mini-graphe de dépendances ; AST Go exact, analyse lexicale déclarée pour les autres langages.
+- **Intelligence de code** : symboles et imports par fichier, recherche de symboles, mini-graphe de dépendances ; AST Go exact, analyse lexicale déclarée pour les autres langages. **Expérimental.**
+- **Relations** : mode superposé à la carte pour voir inclusions, imports, using, implémentations source/en-tête et dépendances entre fichiers ou modules, avec voisinage direct/indirect, certitude et filtres. **Expérimental.**
 - **Git Intelligence** : branche/HEAD, ahead/behind, fichiers modifiés/ajoutés/supprimés/non suivis, commits récents et diff index/travail dans le panneau. La carte peut être colorée par état Git.
 - **Couleurs et légende** : modes langage, taille, âge et Git, légende interactive (`L`).
 - **Notes et favoris** : épingler un fichier/dossier, notes locales par élément et fichiers récents dans la palette `⌘K`.
+- **AI Explain (expérimental)** : explication locale d'un fichier en français (résumé, fonctionnement, responsabilités, dépendances, architecture, points importants) avec Qwen3.5-2B Q5_K_M via llama.cpp. Téléchargement du modèle à la demande, cache invalidé au moindre changement, faits statiques séparés de l'interprétation. Aucun envoi de code.
+- **AI Live Observatory (v1)** : démarrer une session Live, déclarer manuellement un ou plusieurs agents (OpenCode, Claude, Codex…), suivre les fichiers modifiés, les impulsions de la carte, la timeline horodatée, les diffs ajout/suppression, la pause et le replay. Aucune détection automatique, aucune télémétrie, aucune modification du projet. **Expérimental.**
 - **Très grandes cartes** : 100 000 à 500 000 fichiers, layout incrémental stable, calcul en Web Worker, rendu différentiel.
 - **Code dans la carte** : snippets colorés par langage dès que la tuile est lisible, numéros de ligne au zoom, et **micro-aperçus** (1 à 4 lignes à 5–6 px) sur les tuiles trop petites pour un snippet normal. Fenêtres de lecture indépendantes (4 visibles, 8 ouvertes) avec défilement, recherche dans le fichier, redimensionnement par les quatre coins, déplacement par l'en-tête, minimisation dans un dock, restauration, disposition côte à côte, **comparaison ligne à ligne** (MergeView, ajouts/suppressions surlignés), persistance de session, taille mémorisée, bouton « Ajuster à la tuile », double-clic de l'en-tête pour réinitialiser, voile arrière réglable et agrandissement. Un double-clic ouvre la lecture ; fermer la carte conserve la sélection.
 - **Navigation** : fil d'Ariane cliquable, historique précédent/suivant (Alt+←/→ ou ⌘[ / ⌘]), déplacement clavier (flèches ou WASD/ZQSD, Maj pour accélérer), zoom clavier (+/− ou Page↑/↓), accueil, restauration de caméra par projet.
@@ -210,6 +214,7 @@ Mesures locales (Intel Core Ultra 5 125U, 31,5 Go, Windows 11, Chrome 158) :
 - grand dossier réel (**37 992 fichiers**, 4 066 dossiers, 2,2 Go) : scan **~715 ms**, page de 2 000 nœuds ~488 ms, recherche ~30 ms ;
 - contenu : blocs de 256 Kio, plafond de 4 Mio côté interface (512 Kio maximum par requête API), CodeMirror chargé à la demande.
 - **Safari** : rendu WebGL sans MSAA, résolution plafonnée à 1,5×, `backdrop-filter` désactivé sur les panneaux, ticker arrêté après 1,2 s d'inactivité et snapshots React limités. À valider sur Safari physique.
+- **Rendu instancié** : le rendu par défaut utilise un shader WebGL et des buffers d'instances par chunk ; environ −30 % de heap à 500k. `?renderer=graphics` force l'ancien rendu Graphics (fallback WebGPU/canvas). Détails : [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
 Détails, limites et méthodologie : [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 

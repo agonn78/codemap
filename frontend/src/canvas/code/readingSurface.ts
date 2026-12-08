@@ -42,7 +42,14 @@ export class ReadingSurface {
   private expanded = false;
   private view: EditorView | null = null;
   private fileId = "";
+  private fileNode: FileNode | null = null;
   private pendingLine: number | null = null;
+  private suspendedText: string | null = null;
+  private suspendedSelection: { anchor: number; head: number } | null = null;
+  private suspendedScrollTop = 0;
+  private suspendedScrollLeft = 0;
+  private statusText = "";
+  private statusCanLoadMore = false;
 
   constructor(
     private readonly onClose: () => void,
@@ -374,6 +381,10 @@ export class ReadingSurface {
     return this.expanded;
   }
 
+  get isMounted(): boolean {
+    return this.view !== null;
+  }
+
   resetExpanded(): void {
     if (!this.expanded) return;
     this.expanded = false;
@@ -392,6 +403,10 @@ export class ReadingSurface {
 
   setLoading(file: FileNode): void {
     this.fileId = file.id;
+    this.fileNode = file;
+    this.suspendedText = null;
+    this.statusText = "Lecture du fichier…";
+    this.statusCanLoadMore = false;
     this.element.setAttribute("aria-label", "Lecture de " + file.name);
     this.nameEl.textContent = file.name;
     this.pathEl.textContent = file.path;
@@ -404,6 +419,9 @@ export class ReadingSurface {
   }
 
   setMessage(messageText: string): void {
+    this.suspendedText = null;
+    this.statusText = "";
+    this.statusCanLoadMore = false;
     this.destroyView();
     this.bodyEl.replaceChildren(message(messageText));
     this.statusEl.textContent = "";
@@ -411,13 +429,22 @@ export class ReadingSurface {
   }
 
   setDocument(file: FileNode, content: string): void {
-    const hadFocus = this.element.contains(document.activeElement);
     this.element.setAttribute("aria-label", "Lecture de " + file.name);
     this.fileId = file.id;
+    this.fileNode = file;
+    this.suspendedText = null;
+    this.suspendedSelection = null;
+    this.suspendedScrollTop = 0;
+    this.suspendedScrollLeft = 0;
     this.nameEl.textContent = file.name;
     this.pathEl.textContent = file.path;
     this.pathEl.title = file.path;
     this.badgeEl.textContent = file.language || "?";
+    this.mountDocument(file, content);
+  }
+
+  private mountDocument(file: FileNode, content: string): EditorView | null {
+    const hadFocus = this.element.contains(document.activeElement);
     this.destroyView();
     this.bodyEl.replaceChildren();
     const host = document.createElement("div");
@@ -454,31 +481,88 @@ export class ReadingSurface {
       this.view.scrollDOM.setAttribute("aria-label", "Contenu de " + file.path);
     } catch {
       this.setMessage("Ce fichier ne peut pas être affiché dans la carte.");
-      return;
+      return null;
     }
     if (this.pendingLine) {
       this.revealLine(this.pendingLine);
       this.pendingLine = null;
     }
     if (hadFocus) this.view?.focus();
+    return this.view;
   }
 
   append(content: string): void {
     const view = this.view;
-    if (!view || content === "") return;
+    if (!view) {
+      if (this.suspendedText !== null && content !== "") {
+        this.suspendedText += content;
+      }
+      return;
+    }
+    if (content === "") return;
     const end = view.state.doc.length;
     view.dispatch({ changes: { from: end, insert: content } });
   }
 
   documentText(): string {
-    return this.view?.state.doc.toString() ?? "";
+    return this.view?.state.doc.toString() ?? this.suspendedText ?? "";
   }
 
   lineCount(): number {
-    return this.view?.state.doc.lines ?? 0;
+    if (this.view) return this.view.state.doc.lines;
+    if (this.suspendedText === null || this.suspendedText === "") return 0;
+    return this.suspendedText.split("\n").length;
+  }
+
+  /**
+   * Releases the CodeMirror view (and its DOM/state) while keeping the text in
+   * memory. Minimized windows use this to bound the number of live editors.
+   */
+  suspend(): void {
+    if (!this.view) return;
+    this.suspendedText = this.view.state.doc.toString();
+    const selection = this.view.state.selection.main;
+    this.suspendedSelection = { anchor: selection.anchor, head: selection.head };
+    this.suspendedScrollTop = this.view.scrollDOM.scrollTop;
+    this.suspendedScrollLeft = this.view.scrollDOM.scrollLeft;
+    this.destroyView();
+    this.bodyEl.replaceChildren();
+  }
+
+  /** Recreates the CodeMirror view from the text captured by `suspend`. */
+  resume(): void {
+    if (this.view || this.suspendedText === null || !this.fileNode) return;
+    const text = this.suspendedText;
+    const selection = this.suspendedSelection;
+    const scrollTop = this.suspendedScrollTop;
+    const scrollLeft = this.suspendedScrollLeft;
+    this.suspendedText = null;
+    this.suspendedSelection = null;
+    this.suspendedScrollTop = 0;
+    this.suspendedScrollLeft = 0;
+    const view = this.mountDocument(this.fileNode, text);
+    if (view) {
+      if (selection) {
+        const length = view.state.doc.length;
+        view.dispatch({
+          selection: {
+            anchor: Math.min(selection.anchor, length),
+            head: Math.min(selection.head, length),
+          },
+        });
+      }
+      view.scrollDOM.scrollTop = scrollTop;
+      view.scrollDOM.scrollLeft = scrollLeft;
+    }
+    this.statusEl.textContent = this.statusText;
+    this.moreButton.hidden = !this.statusCanLoadMore;
+    this.moreButton.disabled = false;
+    this.moreButton.textContent = "Charger la suite";
   }
 
   setStatus(text: string, canLoadMore: boolean): void {
+    this.statusText = text;
+    this.statusCanLoadMore = canLoadMore;
     this.statusEl.textContent = text;
     this.moreButton.hidden = !canLoadMore;
     this.moreButton.disabled = false;
@@ -506,13 +590,21 @@ export class ReadingSurface {
 
   focus(): void {
     this.element.focus({ preventScroll: true });
+    if (!this.view && this.suspendedText !== null) this.resume();
     this.view?.focus();
   }
 
   release(): void {
     this.destroyView();
     this.fileId = "";
+    this.fileNode = null;
     this.pendingLine = null;
+    this.suspendedText = null;
+    this.suspendedSelection = null;
+    this.suspendedScrollTop = 0;
+    this.suspendedScrollLeft = 0;
+    this.statusText = "";
+    this.statusCanLoadMore = false;
     this.bodyEl.replaceChildren();
     this.statusEl.textContent = "";
     this.moreButton.hidden = true;
@@ -520,6 +612,9 @@ export class ReadingSurface {
 
   destroy(): void {
     this.destroyView();
+    this.fileNode = null;
+    this.suspendedText = null;
+    this.suspendedSelection = null;
     this.element.remove();
   }
 

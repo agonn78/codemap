@@ -2,6 +2,7 @@ import { Application, Container, Graphics } from "pixi.js";
 import type { Camera } from "../camera/Camera";
 import type {
   CodeMapDataset,
+  FileNode,
   FolderNode,
   GitFileStatus,
   LodProfile,
@@ -12,6 +13,8 @@ import type {
 import type { FileBox, FolderBox, LayoutBox, LayoutResult } from "../../types/layout";
 import { formatBytes, plural } from "../../utils/format";
 import { fitLabel } from "./labelMetrics";
+import { InstancedFiles } from "./InstancedFiles";
+import { LabelGrid } from "./LabelGrid";
 import { LabelPool } from "./LabelPool";
 import { GridLayer } from "./GridLayer";
 import {
@@ -27,6 +30,29 @@ import {
 
 export interface RendererUpdateResult {
   readonly chunksVisible: number;
+}
+
+interface FilePulse {
+  readonly id: string;
+  readonly color: number;
+  readonly start: number;
+  readonly duration: number;
+}
+
+interface ScreenState {
+  x: number;
+  y: number;
+  zoom: number;
+  width: number;
+  height: number;
+  level: string;
+  folderDepth: number;
+  folders: number;
+  revision: number;
+}
+
+interface LabelState extends ScreenState {
+  files: number;
 }
 
 interface RenderChunk {
@@ -59,6 +85,8 @@ export class MapRenderer {
   private readonly folderMeta: LabelPool;
   private readonly fileLabels: LabelPool;
   private readonly fileMeta: LabelPool;
+  private readonly instanced: boolean;
+  private readonly instancedFiles: InstancedFiles | null;
 
   private chunks: RenderChunk[] = [];
   private readonly chunkByKey = new Map<string, RenderChunk>();
@@ -70,17 +98,53 @@ export class MapRenderer {
   private hoverId: string | null = null;
   private colorMode: MapColorMode = "language";
   private gitStatuses: ReadonlyMap<string, GitFileStatus> = new Map();
-  private readonly labelRects: Rect[] = [];
+  private readonly labelGrid = new LabelGrid();
+  private readonly dirtyChunks = new Set<string>();
+  private pulses: FilePulse[] = [];
+  private readonly folderMetaCache = new Map<
+    string,
+    { files: number; bytes: number; value: string }
+  >();
+  private readonly fileMetaCache = new Map<
+    string,
+    { extension: string; size: number; value: string }
+  >();
+  private readonly labelFitCache = new Map<string, Map<string, Map<number, string>>>();
+  private labelFitCount = 0;
+  private screenRevision = 0;
+  private readonly screenState: ScreenState = {
+    x: Number.NaN,
+    y: Number.NaN,
+    zoom: Number.NaN,
+    width: Number.NaN,
+    height: Number.NaN,
+    level: "",
+    folderDepth: 0,
+    folders: 0,
+    revision: -1,
+  };
+  private readonly labelState: LabelState = {
+    ...this.screenState,
+    files: 0,
+  };
   private lastCamera: Camera | null = null;
   private lastProfile: LodProfile | null = null;
   private lastVisibleFolders: readonly FolderBox[] = [];
   private lastVisibleFiles: readonly FileBox[] = [];
 
-  constructor(private readonly app: Application) {
+  constructor(private readonly app: Application, instanced = false) {
+    this.instanced = instanced;
     this.theme = readDocumentTheme();
     this.palette = canvasPalette(this.theme);
     this.grid.setPalette(this.palette);
-    this.world.addChild(this.folderLayer, this.fileLayer);
+    this.world.addChild(this.folderLayer);
+    if (instanced) {
+      this.instancedFiles = new InstancedFiles();
+      this.world.addChild(this.instancedFiles.layer);
+    } else {
+      this.instancedFiles = null;
+      this.world.addChild(this.fileLayer);
+    }
     this.app.stage.addChild(
       this.grid.graphics,
       this.world,
@@ -140,10 +204,16 @@ export class MapRenderer {
     if (this.dataset) {
       this.clearFolders();
       this.buildFolders(this.folderBoxes);
-      for (const chunk of this.chunks) {
-        this.drawChunkFiles(chunk.graphics, chunk.files);
+      if (this.instancedFiles) {
+        this.instancedFiles.setColors(
+          (id) => this.colorForFile(id),
+          this.palette.fileAlpha,
+        );
+      } else {
+        this.repaintAllChunks();
       }
     }
+    this.screenRevision += 1;
     // The ticker stops when idle: repaint screen-space layers from the last
     // frame so a theme switch is visible without moving the camera.
     if (this.lastCamera && this.lastProfile) {
@@ -156,6 +226,13 @@ export class MapRenderer {
         this.lastVisibleFiles,
       );
       this.drawOverlay(this.lastCamera);
+      this.rememberScreen(this.lastCamera, this.lastProfile, this.lastVisibleFolders);
+      this.rememberLabels(
+        this.lastCamera,
+        this.lastProfile,
+        this.lastVisibleFolders,
+        this.lastVisibleFiles,
+      );
     }
     this.app.render();
   }
@@ -185,8 +262,9 @@ export class MapRenderer {
       this.selectionId = null;
       this.hoverId = null;
       this.buildFolders(layout.folders);
-      this.buildFiles(layout.files);
+      this.buildFileLayer(layout.files);
       this.pruneTextTextureKeys();
+      this.screenRevision += 1;
       return;
     }
 
@@ -197,15 +275,37 @@ export class MapRenderer {
     this.clearFolders();
     this.buildFolders(layout.folders);
 
+    if (this.instancedFiles) {
+      if (affectedChunks === null) {
+        this.instancedFiles.setFiles(
+          layout.files,
+          (id) => this.colorForFile(id),
+          this.palette.fileAlpha,
+        );
+      } else if (affectedChunks.size > 0) {
+        this.instancedFiles.rebuildChunks(
+          affectedChunks,
+          layout.files,
+          (id) => this.colorForFile(id),
+          this.palette.fileAlpha,
+        );
+      }
+      this.pruneTextTextureKeys();
+      this.screenRevision += 1;
+      return;
+    }
+
     if (affectedChunks === null) {
       this.clearFiles();
-      this.buildFiles(layout.files);
+      this.buildFileLayer(layout.files);
+      this.screenRevision += 1;
       return;
     }
     if (affectedChunks.size > 0) {
       this.rebuildChunks(affectedChunks, layout.files);
     }
     this.pruneTextTextureKeys();
+    this.screenRevision += 1;
   }
 
   private collectAffectedChunks(
@@ -290,31 +390,46 @@ export class MapRenderer {
 
     this.world.position.set(width / 2 - camera.x * zoom, height / 2 - camera.y * zoom);
     this.world.scale.set(zoom);
-    this.grid.draw(camera);
-    this.drawFolderScreen(camera, profile, visibleFolders);
+    if (this.screenChanged(camera, profile, visibleFolders)) {
+      this.grid.draw(camera);
+      this.drawFolderScreen(camera, profile, visibleFolders);
+    }
 
     for (const [depth, layer] of this.folderDepthLayers) {
       layer.visible = depth <= profile.folderMaxDepth;
     }
 
     let chunksVisible = 0;
-    const viewport = camera.getVisibleWorldRect(80);
-    this.fileLayer.visible = profile.showFiles;
-    if (profile.showFiles) {
-      for (const chunk of this.chunks) {
-        const visible =
-          chunk.bounds.x < viewport.x + viewport.width &&
-          chunk.bounds.x + chunk.bounds.width > viewport.x &&
-          chunk.bounds.y < viewport.y + viewport.height &&
-          chunk.bounds.y + chunk.bounds.height > viewport.y;
-        chunk.container.visible = visible;
-        if (visible) chunksVisible += 1;
-      }
+    if (this.instancedFiles) {
+      this.instancedFiles.layer.visible = profile.showFiles;
+      if (profile.showFiles) chunksVisible = this.instancedFiles.update(camera);
     } else {
-      for (const chunk of this.chunks) chunk.container.visible = false;
+      const viewport = camera.getVisibleWorldRect(80);
+      this.fileLayer.visible = profile.showFiles;
+      if (profile.showFiles) {
+        for (const chunk of this.chunks) {
+          const visible =
+            chunk.bounds.x < viewport.x + viewport.width &&
+            chunk.bounds.x + chunk.bounds.width > viewport.x &&
+            chunk.bounds.y < viewport.y + viewport.height &&
+            chunk.bounds.y + chunk.bounds.height > viewport.y;
+          chunk.container.visible = visible;
+          if (visible) {
+            chunksVisible += 1;
+            if (this.dirtyChunks.has(chunk.key)) {
+              this.drawChunkFiles(chunk.graphics, chunk.files);
+              this.dirtyChunks.delete(chunk.key);
+            }
+          }
+        }
+      } else {
+        for (const chunk of this.chunks) chunk.container.visible = false;
+      }
     }
 
-    this.updateLabels(camera, profile, visibleFolders, visibleFiles);
+    if (this.labelChanged(camera, profile, visibleFolders, visibleFiles)) {
+      this.updateLabels(camera, profile, visibleFolders, visibleFiles);
+    }
     this.drawOverlay(camera);
     this.frameCount += 1;
     if (this.frameCount % 600 === 0) this.pruneTextTextureKeys();
@@ -322,7 +437,7 @@ export class MapRenderer {
   }
 
   getChunkCount(): number {
-    return this.chunks.length;
+    return this.instancedFiles?.chunkCount ?? this.chunks.length;
   }
 
   setSelection(id: string | null): void {
@@ -356,19 +471,29 @@ export class MapRenderer {
     this.clearFolders();
     this.buildFolders(this.folderBoxes);
 
-    if (mode === "git" && !modeChanged && statusesChanged) {
+    if (this.instancedFiles) {
+      this.instancedFiles.setColors(
+        (id) => this.colorForFile(id),
+        this.palette.fileAlpha,
+      );
+    } else if (mode === "git" && !modeChanged && statusesChanged) {
       const changedIds = changedGitStatusIds(previousStatuses, nextStatuses);
-      for (const chunk of this.chunks) {
-        if (chunk.files.some((file) => changedIds.has(file.id))) {
-          this.drawChunkFiles(chunk.graphics, chunk.files);
-        }
-      }
+      this.repaintChunks(changedIds);
     } else {
-      for (const chunk of this.chunks) {
-        this.drawChunkFiles(chunk.graphics, chunk.files);
-      }
+      this.repaintAllChunks();
     }
 
+    this.screenRevision += 1;
+    if (this.lastCamera && this.lastProfile) {
+      this.drawFolderScreen(this.lastCamera, this.lastProfile, this.lastVisibleFolders);
+      this.rememberScreen(this.lastCamera, this.lastProfile, this.lastVisibleFolders);
+      this.rememberLabels(
+        this.lastCamera,
+        this.lastProfile,
+        this.lastVisibleFolders,
+        this.lastVisibleFiles,
+      );
+    }
     this.app.render();
   }
 
@@ -380,10 +505,23 @@ export class MapRenderer {
     this.drawOverlay(camera);
   }
 
+  pulseFile(id: string, color: number, duration = 900): void {
+    if (!this.boxes.has(id)) return;
+    this.pulses.push({ id, color, start: performance.now(), duration });
+  }
+
+  hasPulses(): boolean {
+    const now = performance.now();
+    this.pulses = this.pulses.filter((pulse) => now - pulse.start < pulse.duration);
+    return this.pulses.length > 0;
+  }
+
   destroy(): void {
     this.themeObserver?.disconnect();
     this.themeObserver = null;
     this.clearScene();
+    this.instancedFiles?.destroy();
+    if (this.instanced) this.fileLayer.destroy({ children: true });
     this.folderLabels.destroy();
     this.folderMeta.destroy();
     this.fileLabels.destroy();
@@ -415,6 +553,7 @@ export class MapRenderer {
     this.fileLayer.removeChildren().forEach((child) => child.destroy({ children: true }));
     this.chunks = [];
     this.chunkByKey.clear();
+    this.dirtyChunks.clear();
   }
 
   private buildFolders(folders: readonly FolderBox[]): void {
@@ -473,6 +612,18 @@ export class MapRenderer {
     }
   }
 
+  private buildFileLayer(files: readonly FileBox[]): void {
+    if (this.instancedFiles) {
+      this.instancedFiles.setFiles(
+        files,
+        (id) => this.colorForFile(id),
+        this.palette.fileAlpha,
+      );
+    } else {
+      this.buildFiles(files);
+    }
+  }
+
   private buildFiles(files: readonly FileBox[]): void {
     const buckets = new Map<string, FileBox[]>();
     for (const file of files) {
@@ -494,6 +645,7 @@ export class MapRenderer {
       if (chunk) {
         chunk.container.destroy({ children: true });
         this.chunkByKey.delete(key);
+        this.dirtyChunks.delete(key);
       }
     }
 
@@ -625,7 +777,7 @@ export class MapRenderer {
       this.fileMeta.end();
       return;
     }
-    this.labelRects.length = 0;
+    this.labelGrid.reset();
 
     for (const folder of visibleFolders) {
       if (folder.isRoot || folder.depth > profile.folderLabelMaxDepth) continue;
@@ -641,7 +793,7 @@ export class MapRenderer {
       if (screenX + screenWidth < 0 || screenY + screenHeight < 0) continue;
 
       const maxWidth = screenWidth - 16;
-      const label = fitLabel(node.name, maxWidth, "folder");
+      const label = this.fitLabelCached(node.name, maxWidth, "folder");
       const labelWidth = Math.min(maxWidth, label.length * 6.6 + 2);
       if (
         !this.claimLabelRect({
@@ -659,8 +811,8 @@ export class MapRenderer {
         (profile.level === "far" && folder.depth === 1 && screenHeight > 46) ||
         (profile.level === "near" && screenWidth > 120 && screenHeight > 62);
       if (showMeta) {
-        const meta = folderMetaLabel(node);
-        const metaLabel = fitLabel(meta, maxWidth, "meta");
+        const meta = this.folderMetaLabel(node);
+        const metaLabel = this.fitLabelCached(meta, maxWidth, "meta");
         const metaWidth = Math.min(maxWidth, metaLabel.length * 5.6 + 2);
         if (
           this.claimLabelRect({
@@ -689,7 +841,7 @@ export class MapRenderer {
         if (screenX + screenWidth < 0 || screenY + screenHeight < 0) continue;
 
         const maxWidth = screenWidth - 14;
-        const label = fitLabel(node.name, maxWidth, "file");
+        const label = this.fitLabelCached(node.name, maxWidth, "file");
         if (
           !this.claimLabelRect({
             x: screenX + 7,
@@ -702,8 +854,8 @@ export class MapRenderer {
         }
         this.fileLabels.place(label, screenX + 7, screenY + 6);
         if (screenHeight > 46) {
-          const meta = node.extension + " · " + formatBytes(node.size);
-          const metaLabel = fitLabel(meta, maxWidth, "meta");
+          const meta = this.fileMetaLabel(node);
+          const metaLabel = this.fitLabelCached(meta, maxWidth, "meta");
           if (
             this.claimLabelRect({
               x: screenX + 7,
@@ -725,18 +877,185 @@ export class MapRenderer {
   }
 
   private claimLabelRect(rect: Rect): boolean {
-    for (const occupied of this.labelRects) {
-      if (
-        rect.x < occupied.x + occupied.width + 2 &&
-        rect.x + rect.width + 2 > occupied.x &&
-        rect.y < occupied.y + occupied.height + 2 &&
-        rect.y + rect.height + 2 > occupied.y
-      ) {
-        return false;
+    return this.labelGrid.claim(rect, 2);
+  }
+
+  private fitLabelCached(
+    value: string,
+    maxWidth: number,
+    font: "folder" | "file" | "meta",
+  ): string {
+    const width = Math.round(maxWidth);
+    let byValue = this.labelFitCache.get(font);
+    if (!byValue) {
+      byValue = new Map();
+      this.labelFitCache.set(font, byValue);
+    }
+    let byWidth = byValue.get(value);
+    if (!byWidth) {
+      byWidth = new Map();
+      byValue.set(value, byWidth);
+    }
+    const cached = byWidth.get(width);
+    if (cached !== undefined) return cached;
+    const fitted = fitLabel(value, width, font);
+    if (this.labelFitCount >= 8_192) {
+      this.labelFitCache.clear();
+      this.labelFitCount = 0;
+    }
+    byWidth.set(width, fitted);
+    this.labelFitCount += 1;
+    return fitted;
+  }
+
+  private folderMetaLabel(folder: FolderNode): string {
+    const cached = this.folderMetaCache.get(folder.id);
+    if (
+      cached &&
+      cached.files === folder.stats.files &&
+      cached.bytes === folder.stats.totalBytes
+    ) {
+      return cached.value;
+    }
+    const value =
+      folder.stats.files.toLocaleString("fr-FR") +
+      " " +
+      plural(folder.stats.files, "fichier") +
+      " · " +
+      formatBytes(folder.stats.totalBytes);
+    if (this.folderMetaCache.size >= 4_096) {
+      const oldest = this.folderMetaCache.keys().next();
+      if (!oldest.done) this.folderMetaCache.delete(oldest.value);
+    }
+    this.folderMetaCache.set(folder.id, {
+      files: folder.stats.files,
+      bytes: folder.stats.totalBytes,
+      value,
+    });
+    return value;
+  }
+
+  private fileMetaLabel(file: FileNode): string {
+    const cached = this.fileMetaCache.get(file.id);
+    if (cached && cached.extension === file.extension && cached.size === file.size) {
+      return cached.value;
+    }
+    const value = file.extension + " · " + formatBytes(file.size);
+    if (this.fileMetaCache.size >= 4_096) {
+      const oldest = this.fileMetaCache.keys().next();
+      if (!oldest.done) this.fileMetaCache.delete(oldest.value);
+    }
+    this.fileMetaCache.set(file.id, {
+      extension: file.extension,
+      size: file.size,
+      value,
+    });
+    return value;
+  }
+
+  private screenChanged(
+    camera: Camera,
+    profile: LodProfile,
+    visibleFolders: readonly FolderBox[],
+  ): boolean {
+    if (
+      this.screenState.x === camera.x &&
+      this.screenState.y === camera.y &&
+      this.screenState.zoom === camera.zoom &&
+      this.screenState.width === camera.width &&
+      this.screenState.height === camera.height &&
+      this.screenState.level === profile.level &&
+      this.screenState.folderDepth === profile.folderMaxDepth &&
+      this.screenState.folders === visibleFolders.length &&
+      this.screenState.revision === this.screenRevision
+    ) {
+      return false;
+    }
+    this.rememberScreen(camera, profile, visibleFolders);
+    return true;
+  }
+
+  private rememberScreen(
+    camera: Camera,
+    profile: LodProfile,
+    visibleFolders: readonly FolderBox[],
+  ): void {
+    const state = this.screenState;
+    state.x = camera.x;
+    state.y = camera.y;
+    state.zoom = camera.zoom;
+    state.width = camera.width;
+    state.height = camera.height;
+    state.level = profile.level;
+    state.folderDepth = profile.folderMaxDepth;
+    state.folders = visibleFolders.length;
+    state.revision = this.screenRevision;
+  }
+
+  private labelChanged(
+    camera: Camera,
+    profile: LodProfile,
+    visibleFolders: readonly FolderBox[],
+    visibleFiles: readonly FileBox[],
+  ): boolean {
+    if (
+      this.labelState.x === camera.x &&
+      this.labelState.y === camera.y &&
+      this.labelState.zoom === camera.zoom &&
+      this.labelState.width === camera.width &&
+      this.labelState.height === camera.height &&
+      this.labelState.level === profile.level &&
+      this.labelState.folderDepth === profile.folderLabelMaxDepth &&
+      this.labelState.folders === visibleFolders.length &&
+      this.labelState.files === visibleFiles.length &&
+      this.labelState.revision === this.screenRevision
+    ) {
+      return false;
+    }
+    this.rememberLabels(camera, profile, visibleFolders, visibleFiles);
+    return true;
+  }
+
+  private rememberLabels(
+    camera: Camera,
+    profile: LodProfile,
+    visibleFolders: readonly FolderBox[],
+    visibleFiles: readonly FileBox[],
+  ): void {
+    const state = this.labelState;
+    state.x = camera.x;
+    state.y = camera.y;
+    state.zoom = camera.zoom;
+    state.width = camera.width;
+    state.height = camera.height;
+    state.level = profile.level;
+    state.folderDepth = profile.folderLabelMaxDepth;
+    state.folders = visibleFolders.length;
+    state.files = visibleFiles.length;
+    state.revision = this.screenRevision;
+  }
+
+  private repaintAllChunks(): void {
+    for (const chunk of this.chunks) {
+      if (chunk.container.visible) {
+        this.drawChunkFiles(chunk.graphics, chunk.files);
+        this.dirtyChunks.delete(chunk.key);
+      } else {
+        this.dirtyChunks.add(chunk.key);
       }
     }
-    this.labelRects.push(rect);
-    return true;
+  }
+
+  private repaintChunks(ids: ReadonlySet<string>): void {
+    for (const chunk of this.chunks) {
+      if (!chunk.files.some((file) => ids.has(file.id))) continue;
+      if (chunk.container.visible) {
+        this.drawChunkFiles(chunk.graphics, chunk.files);
+        this.dirtyChunks.delete(chunk.key);
+      } else {
+        this.dirtyChunks.add(chunk.key);
+      }
+    }
   }
 
   private drawFolderScreen(
@@ -750,19 +1069,23 @@ export class MapRenderer {
 
     for (const folder of visibleFolders) {
       if (folder.isRoot) continue;
-      const screen = this.projectBox(folder, camera);
-      if (!this.isOnScreen(screen, camera)) continue;
-      if (screen.width < 2 || screen.height < 2) continue;
+      const screenX = (folder.x - camera.x) * camera.zoom + camera.width / 2;
+      const screenY = (folder.y - camera.y) * camera.zoom + camera.height / 2;
+      const screenWidth = folder.width * camera.zoom;
+      const screenHeight = folder.height * camera.zoom;
+      if (screenX > camera.width || screenX + screenWidth < 0) continue;
+      if (screenY > camera.height || screenY + screenHeight < 0) continue;
+      if (screenWidth < 2 || screenHeight < 2) continue;
 
       const accent = this.folderColors.get(folder.id) ?? folderAccent(folder.id);
       const depthScale = folder.depth <= 1 ? 1 : folder.depth === 2 ? 0.82 : 0.64;
       if (far) {
-        graphics.rect(screen.x, screen.y, screen.width, screen.height).fill({
+        graphics.rect(screenX, screenY, screenWidth, screenHeight).fill({
           color: accent,
           alpha: this.palette.folderScreenFillAlpha * depthScale,
         });
       }
-      graphics.rect(screen.x + 0.5, screen.y + 0.5, screen.width - 1, screen.height - 1).stroke({
+      graphics.rect(screenX + 0.5, screenY + 0.5, screenWidth - 1, screenHeight - 1).stroke({
         width: 1,
         color: accent,
         alpha:
@@ -778,6 +1101,7 @@ export class MapRenderer {
   private drawOverlay(camera: Camera): void {
     const graphics = this.overlay;
     graphics.clear();
+    const now = performance.now();
 
     if (this.hoverId && this.hoverId !== this.selectionId) {
       const box = this.boxes.get(this.hoverId);
@@ -807,6 +1131,31 @@ export class MapRenderer {
         }
       }
     }
+
+    if (this.pulses.length > 0) {
+      this.pulses = this.pulses.filter((pulse) => now - pulse.start < pulse.duration);
+      for (const pulse of this.pulses) {
+        const box = this.boxes.get(pulse.id);
+        if (!box) continue;
+        const screen = this.projectBox(box, camera);
+        if (!this.isOnScreen(screen, camera)) continue;
+        const progress = Math.min(1, Math.max(0, (now - pulse.start) / pulse.duration));
+        const alpha = 1 - progress;
+        const spread = 2 + progress * 8;
+        graphics
+          .roundRect(
+            screen.x - spread,
+            screen.y - spread,
+            screen.width + spread * 2,
+            screen.height + spread * 2,
+            5,
+          )
+          .stroke({ width: 2, color: pulse.color, alpha: 0.9 * alpha });
+        graphics
+          .roundRect(screen.x, screen.y, screen.width, screen.height, 3)
+          .fill({ color: pulse.color, alpha: 0.1 * alpha });
+      }
+    }
   }
 
   private projectBox(box: LayoutBox, camera: Camera): Rect {
@@ -826,16 +1175,6 @@ export class MapRenderer {
       rect.y + rect.height > 0
     );
   }
-}
-
-function folderMetaLabel(folder: FolderNode): string {
-  return (
-    folder.stats.files.toLocaleString("fr-FR") +
-    " " +
-    plural(folder.stats.files, "fichier") +
-    " · " +
-    formatBytes(folder.stats.totalBytes)
-  );
 }
 
 /** Resolved theme published by `applyTheme` on `<html data-theme>`. */

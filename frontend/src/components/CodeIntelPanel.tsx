@@ -73,7 +73,7 @@ export function CodeIntelPanel(props: CodeIntelPanelProps): ReactNode {
     return (
       <section className={styles.section}>
         <div className={styles.head}>
-          <span className={styles.eyebrow}>Intelligence</span>
+          <span className={styles.eyebrow}>Intelligence · Expérimental</span>
           <span className={styles.note}>analyse…</span>
         </div>
       </section>
@@ -83,7 +83,7 @@ export function CodeIntelPanel(props: CodeIntelPanelProps): ReactNode {
     return (
       <section className={styles.section}>
         <div className={styles.head}>
-          <span className={styles.eyebrow}>Intelligence</span>
+          <span className={styles.eyebrow}>Intelligence · Expérimental</span>
           <span className={styles.note}>{state.error}</span>
         </div>
       </section>
@@ -97,7 +97,7 @@ export function CodeIntelPanel(props: CodeIntelPanelProps): ReactNode {
   return (
     <section className={styles.section}>
       <div className={styles.head}>
-        <span className={styles.eyebrow}>Intelligence</span>
+        <span className={styles.eyebrow}>Intelligence · Expérimental</span>
         <span className={styles.note}>
           {state.symbols.length} {plural(state.symbols.length, "symbole")} ·{" "}
           {state.dependencies.length} {plural(state.dependencies.length, "import", "imports")}

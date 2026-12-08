@@ -69,6 +69,25 @@ L'index FTS stocke une copie plafonnée du contenu texte dans
 Cette évolution est documentée dans `ARCHITECTURE.md` et `SEARCH.md` ; elle
 remplace la promesse antérieure « le contenu n'est jamais stocké ».
 
+## IA locale
+
+- Le modèle est téléchargé depuis une URL HTTPS fixe (Hugging Face) et vérifié
+  par taille et SHA-256 avant installation dans le dossier de données CodeMap.
+- Aucun code du projet n'est envoyé hors de la machine : l'inférence passe par
+  un processus `llama-server` lié à `127.0.0.1`.
+- `--ai-endpoint` n'accepte qu'une URL HTTP loopback ; les URL distantes,
+  identifiants, requêtes et fragments sont refusés.
+- CodeMap ne fournit ni n'exécute de binaire provenant du projet analysé. Le
+  chemin de `llama-server` est choisi par l'utilisateur (PATH ou réglage).
+- Le cache `ai_explanations` stocke le texte des explications et les faits
+  statiques dans la base de préférences locale ; il est supprimable et ne
+  contient pas une copie complète du fichier.
+- Le modèle peut produire des informations fausses. L'interface sépare les
+  faits extraits par CodeMap de l'interprétation du modèle et affiche les
+  limites de contexte.
+- Le modèle Qwen3.5-2B Q5_K_M est distribué sous licence Apache-2.0 ; llama.cpp
+  est un moteur externe non embarqué.
+
 ## Surface HTTP
 
 - Écoute loopback uniquement, vérification d'origine pour les requêtes mutantes.

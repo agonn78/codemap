@@ -443,3 +443,86 @@ Deux niveaux : dossiers par défaut et motifs personnalisés.
   dépendances. Les composants de visionneuse ont été retirés.
 - Le budget de rendu (3 nouveaux contenus par frame) et les caches LRU bornent à
   la fois les nœuds DOM, la mémoire et le coût par frame.
+
+## Mission 012 — performances et mémoire
+
+- `LabelGrid` remplace le parcours linéaire des labels par une grille spatiale.
+- `MapRenderer` cache la grille, les contours de dossiers et les labels tant que
+  la caméra, le profil LOD et la révision d'écran ne changent pas.
+- Les chunks dont la couleur change hors écran sont marqués sales et repeints à
+  leur entrée dans le viewport ; un changement de thème ne bloque plus la carte.
+- `BoxSpatialIndex` indexe les dossiers pour le culling, comme les fichiers.
+- `ReadingSurface.suspend()` libère la vue CodeMirror d'une fenêtre minimisée en
+  conservant le texte ; `resume()` la reconstruit. Le nombre d'éditeurs vivants
+  reste borné par les fenêtres visibles.
+- `useGit` ne sonde le dépôt que si le panneau Git ou le mode couleur Git est
+  actif.
+- `useProjectWorkspace` charge l'arbre par un pool de 4 pages
+  (`treeLoader.ts`), puis réassemble les nœuds dans l'ordre.
+- `InstancedFiles` (défaut sur WebGL) dessine les fichiers avec un quad
+  partagé et un buffer d'instances par chunk. Le shader WebGL applique origine,
+  taille et couleur côté GPU. `?renderer=graphics` et les renderers non-WebGL
+  utilisent l'ancien `Graphics` en fallback.
+- Les méta-labels, la découpe des labels et les états écran sont mis en cache
+  sans allocation de chaîne par frame.
+- `e2e/perf.spec.ts` fournit un budget reproductible : démarrage, pan p95,
+  mémoire après GC et fenêtres de lecture.
+
+## AI Live Observatory (v1)
+
+- **Manuel par conception** : aucun scan de processus ni hook d'agent.
+  L'utilisateur démarre une session et déclare un ou plusieurs agents
+  (nom + couleur).
+- `useObservatory` écoute le bus temps réel, capture les fichiers modifiés et
+  construit les événements en mémoire. `lineDiff` est chargé à la demande et
+  utilise le diff ligne de `@codemirror/merge`.
+- Le premier passage sur un fichier utilise `git diff` comme base ; les passages
+  suivants comparent contenu précédent et courant. Les créations/suppressions
+  sont détectées via le rafraîchissement structurel et les IDs de fichiers.
+- La timeline permet pause, précédent/suivant, replay, retour au direct et
+  ouverture d'un diff. Les impulsions de carte passent par
+  `MapRenderer.pulseFile`.
+- `ObservatoryPanel` et `LiveDiffDialog` sont lazy-loadés ; le bundle initial
+  reste inchangé. Aucune écriture projet, aucun réseau, aucun stockage distant.
+- **Expérimental** : libellé visible dans la barre supérieure et le panneau.
+
+## Relations (v1, expérimental)
+
+- Le backend résout les imports existants et met l'index de relations en cache
+  par projet, révision et génération d'index (`intelEpoch`). Aucun graphe
+  complet n'est reconstruit à chaque requête.
+- `intel.BuildRelations` fusionne les imports par `from|to|kind`, calcule la
+  certitude, résout les includes C/C++ et ajoute l'appariement
+  source/en-tête (approx.). `RelationsOverview` agrège fichiers ou dossiers ;
+  `RelationsNeighborhood` parcourt le graphe orienté jusqu'à profondeur 4
+  (2 par défaut), avec plafonds 800 nœuds et 2 000 arêtes.
+- Le frontend ne touche pas à PixiJS : `RelationsOverlay` est un Canvas 2D
+  superposé, sous les fenêtres de lecture et au-dessus de la carte. Il se
+  synchronise avec `MapEngine.onFrame`, projette les rectangles du layout et
+  ne redessine que les arêtes visibles. L'animation (pointillés qui défilent)
+  est limitée aux arêtes du fichier sélectionné et respecte
+  `prefers-reduced-motion`.
+- `useRelations` charge l'overview et le voisinage, retente pendant
+  l'indexation initiale et ne fait aucun polling hors du mode Relations.
+- `RelationsPanel` liste les relations, filtre par nature/certitude, distingue
+  dépendances sortantes, entrantes et indirectes, et ouvre la cible à la ligne.
+- Granularité : `auto` passe en dossiers au-delà de 500 fichiers ; l'utilisateur
+  peut forcer fichiers ou dossiers. Les routes sont décrites dans
+  `docs/API.md`.
+
+## AI Explain (v1, expérimental)
+
+- Action dans le panneau d'un fichier et panneau flottant `AiExplainPanel`.
+  `useAI` ne poll l'état que panneau ouvert et consomme le flux SSE
+  `/api/v1/ai/explain`.
+- Backend `internal/ai` : modèle GGUF téléchargé à la demande (URL fixe,
+  reprise, SHA-256), cache SQLite local invalidé par contenu/taille/date,
+  prompt français structuré, faits CodeMap séparés de l'interprétation.
+- `llama-server` est un processus externe (llama.cpp), démarré à la demande sur
+  un port loopback et arrêté après inactivité. Aucun CGO, aucun binaire
+  embarqué. `--ai-endpoint` permet un serveur local déjà lancé.
+- Contenu plafonné à 24 Kio, une inférence à la fois, streaming SSE relayé.
+  Aucune écriture dans le projet, aucune exécution du code analysé.
+- `AiMarkdown` rend un sous-ensemble Markdown sans dépendance ; les faits
+  statiques (symboles, imports, dépendances) sont affichés dans un bloc
+  distinct.

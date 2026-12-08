@@ -47,6 +47,17 @@ generated CSS.
 Full dependency versions are in `backend/go.mod` / `go.sum` and
 `frontend/package-lock.json`.
 
+## AI Explain (non embarqué dans le binaire)
+
+| Composant | Rôle | Licence |
+| --- | --- | --- |
+| Qwen3.5-2B Q5_K_M (unsloth/Qwen3.5-2B-GGUF) | Modèle GGUF téléchargé à la demande | Apache-2.0 |
+| llama.cpp / llama-server | Moteur d'inférence local fourni par l'utilisateur | MIT |
+
+Ces composants ne sont pas inclus dans les archives CodeMap. Le modèle est
+téléchargé dans le dossier de données de l'application et peut être supprimé
+depuis le panneau AI Explain.
+
 ## Assets
 
 - `docs/img/*` screenshots are project documentation.

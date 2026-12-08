@@ -56,6 +56,19 @@ import {
   sanitizeReadingScrim,
 } from "../canvas/code/readingPreferences";
 import {
+  DEFAULT_CODE_FONT,
+  DEFAULT_CODE_FONT_CUSTOM,
+  DEFAULT_CODE_FONT_SIZE,
+  DEFAULT_CODE_LIGATURES,
+  DEFAULT_CODE_LINE_HEIGHT,
+  applyCodeTypography,
+  sanitizeCodeFontId,
+  sanitizeCodeFontSize,
+  sanitizeCodeLineHeight,
+  sanitizeCustomFontFamily,
+  type CodeFontId,
+} from "../canvas/code/codeTypography";
+import {
   DEFAULT_THEME_PREFERENCE,
   applyTheme,
   resolveTheme,
@@ -65,6 +78,14 @@ import {
 } from "../utils/theme";
 import { fetchPreferences, savePreferences } from "../services/api";
 import { useBackendStatus } from "../hooks/useBackendStatus";
+import { useObservatory } from "../features/observatory/useObservatory";
+import { useRelations } from "../features/relations/useRelations";
+import { useAI } from "../features/ai/useAI";
+import {
+  DEFAULT_RELATION_FILTERS,
+  type RelationFilters,
+} from "../features/relations/model";
+import { RelationsOverlay } from "../components/RelationsOverlay";
 import {
   DEFAULT_FEATURES,
   featurePresetFlags,
@@ -79,6 +100,21 @@ import styles from "./App.module.css";
 const loadCodeOverlay = () => import("../components/CodeOverlay");
 const CodeOverlay = lazy(() =>
   loadCodeOverlay().then((module) => ({ default: module.CodeOverlay })),
+);
+const ObservatoryPanel = lazy(() =>
+  import("../components/ObservatoryPanel").then((module) => ({
+    default: module.ObservatoryPanel,
+  })),
+);
+const RelationsPanel = lazy(() =>
+  import("../components/RelationsPanel").then((module) => ({
+    default: module.RelationsPanel,
+  })),
+);
+const AiExplainPanel = lazy(() =>
+  import("../components/AiExplainPanel").then((module) => ({
+    default: module.AiExplainPanel,
+  })),
 );
 
 type Preferences = Record<string, unknown>;
@@ -123,10 +159,23 @@ export function App(): ReactNode {
   const [hudVisible, setHudVisible] = useState(true);
   const [minimapVisible, setMinimapVisible] = useState(true);
   const [readingScrim, setReadingScrim] = useState(() => loadReadingScrim());
+  const [codeFont, setCodeFont] = useState<CodeFontId>(DEFAULT_CODE_FONT);
+  const [codeFontCustom, setCodeFontCustom] = useState(DEFAULT_CODE_FONT_CUSTOM);
+  const [codeFontSize, setCodeFontSize] = useState(DEFAULT_CODE_FONT_SIZE);
+  const [codeLineHeight, setCodeLineHeight] = useState(DEFAULT_CODE_LINE_HEIGHT);
+  const [codeLigatures, setCodeLigatures] = useState(DEFAULT_CODE_LIGATURES);
   const [features, setFeatures] = useState<FeatureFlags>(DEFAULT_FEATURES);
   const [themePreference, setThemePreference] = useState<ThemePreference>(
     DEFAULT_THEME_PREFERENCE,
   );
+  const [relationsOpen, setRelationsOpen] = useState(false);
+  const [relationsGranularity, setRelationsGranularity] = useState<
+    "auto" | "file" | "folder"
+  >("auto");
+  const [relationFilters, setRelationFilters] =
+    useState<RelationFilters>(DEFAULT_RELATION_FILTERS);
+  const [aiOpen, setAiOpen] = useState(false);
+  const [aiFileId, setAiFileId] = useState<string | null>(null);
   const [resolvedTheme, setResolvedTheme] = useState<ResolvedTheme>(() => systemTheme());
   const [colorMode, setColorMode] = useState<MapColorMode>("language");
   const [legendOpen, setLegendOpen] = useState(false);
@@ -148,6 +197,11 @@ export function App(): ReactNode {
     if (!selection) return null;
     return workspace.displayDataset.byId.get(selection.id) ?? null;
   }, [selection, workspace.displayDataset]);
+  const aiFileNode = useMemo(() => {
+    if (!aiFileId) return null;
+    const node = workspace.displayDataset.byId.get(aiFileId);
+    return node?.type === "file" ? node : null;
+  }, [aiFileId, workspace.displayDataset]);
 
   const dataset = workspace.renderDataset;
   const favoriteNodes = useMemo<SearchResult[]>(() => {
@@ -188,7 +242,37 @@ export function App(): ReactNode {
   );
   const mode = workspace.mode;
   const project = workspace.project;
-  const git = useGit(features.git ? (project?.id ?? null) : null);
+  const git = useGit(
+    features.git ? (project?.id ?? null) : null,
+    panelOpen || colorMode === "git",
+  );
+  const observatory = useObservatory({
+    project,
+    dataset: workspace.displayDataset,
+  });
+  const relationsFocusId = selection?.kind === "file" ? selection.id : null;
+  const effectiveRelationGranularity = useMemo<"file" | "folder">(() => {
+    if (relationsGranularity !== "auto") return relationsGranularity;
+    return workspace.displayDataset.stats.files > 500 ? "folder" : "file";
+  }, [relationsGranularity, workspace.displayDataset.stats.files]);
+  const relations = useRelations({
+    enabled: relationsOpen && features.relations,
+    project,
+    dataset: workspace.displayDataset,
+    focusId: relationsFocusId,
+    granularity: effectiveRelationGranularity,
+  });
+  const ai = useAI({
+    open: aiOpen && features.aiExplain,
+    fileId: aiFileId,
+    featureEnabled: features.aiExplain,
+  });
+
+  useEffect(() => {
+    const pulse = observatory.pulse;
+    if (!pulse) return;
+    engineRef.current?.pulseFile(pulse.fileId, pulse.color);
+  }, [observatory.pulse]);
 
   const handleEngineReady = useCallback((next: MapEngine | null) => {
     engineRef.current = next;
@@ -396,6 +480,11 @@ export function App(): ReactNode {
     setHudVisible(true);
     setMinimapVisible(true);
     setReadingScrim(DEFAULT_READING_SCRIM);
+    setCodeFont(DEFAULT_CODE_FONT);
+    setCodeFontCustom(DEFAULT_CODE_FONT_CUSTOM);
+    setCodeFontSize(DEFAULT_CODE_FONT_SIZE);
+    setCodeLineHeight(DEFAULT_CODE_LINE_HEIGHT);
+    setCodeLigatures(DEFAULT_CODE_LIGATURES);
     setThemePreference(DEFAULT_THEME_PREFERENCE);
     setFeatures(DEFAULT_FEATURES);
   }, []);
@@ -482,6 +571,25 @@ export function App(): ReactNode {
         run: () => setLegendOpen((value) => !value),
       },
       {
+        id: "relations",
+        label: relationsOpen ? "Désactiver les relations" : "Afficher les relations",
+        hint: "R",
+        keywords: "dépendances imports includes architecture graphe",
+        run: () => setRelationsOpen((value) => !value),
+      },
+      {
+        id: "ai-explain",
+        label: "Expliquer le fichier avec l'IA",
+        hint: "IA locale · exp.",
+        keywords: "explain qwen résumé architecture compréhension",
+        run: () => {
+          if (selectedNode?.type !== "file") return;
+          setAiFileId(selectedNode.id);
+          setAiOpen(true);
+          if (observatory.panelOpen) observatory.setPanelOpen(false);
+        },
+      },
+      {
         id: "shortcuts",
         label: "Raccourcis clavier",
         hint: "?",
@@ -499,21 +607,31 @@ export function App(): ReactNode {
       if (action.id === "hud") return features.zoomHud;
       if (action.id === "minimap") return features.minimap;
       if (action.id === "legend") return features.legend;
+      if (action.id === "relations") return features.relations;
+      if (action.id === "ai-explain") {
+        return features.aiExplain && Boolean(project) && selectedNode?.type === "file";
+      }
       if (action.id === "git-refresh") return features.git;
       return true;
     }),
     [
+      features.aiExplain,
       features.git,
       features.legend,
       features.minimap,
+      features.relations,
       features.zoomHud,
       git.refresh,
       hudVisible,
       legendOpen,
       loadDemo,
       minimapVisible,
+      observatory,
       panelOpen,
+      project,
       recenter,
+      relationsOpen,
+      selectedNode,
       workspace.refreshProjects,
       zoomIn,
       zoomOut,
@@ -521,9 +639,14 @@ export function App(): ReactNode {
   );
 
   useEffect(() => {
-    const timer = window.setTimeout(() => {
+    const load = (): void => {
       void loadCodeOverlay();
-    }, 1_500);
+    };
+    if (typeof window.requestIdleCallback === "function") {
+      const handle = window.requestIdleCallback(load, { timeout: 3_000 });
+      return () => window.cancelIdleCallback(handle);
+    }
+    const timer = window.setTimeout(load, 1_500);
     return () => window.clearTimeout(timer);
   }, []);
 
@@ -637,6 +760,11 @@ export function App(): ReactNode {
           setLegendOpen((value) => !value);
           return;
         }
+        if (plain === "r" && features.relations) {
+          event.preventDefault();
+          setRelationsOpen((value) => !value);
+          return;
+        }
       }
 
       if (!mod && !event.altKey && !dialogOpen && !inEditable && event.key === "?") {
@@ -683,6 +811,16 @@ export function App(): ReactNode {
     applyTheme(resolvedTheme);
   }, [resolvedTheme]);
 
+  useLayoutEffect(() => {
+    applyCodeTypography({
+      fontId: codeFont,
+      customFamily: codeFontCustom,
+      fontSize: codeFontSize,
+      lineHeight: codeLineHeight,
+      ligatures: codeLigatures,
+    });
+  }, [codeFont, codeFontCustom, codeFontSize, codeLineHeight, codeLigatures]);
+
   useEffect(() => {
     let disposed = false;
     fetchPreferences()
@@ -700,6 +838,13 @@ export function App(): ReactNode {
         const minimap = values["ui.minimapVisible"];
         if (typeof minimap === "boolean") setMinimapVisible(minimap);
         setReadingScrim(sanitizeReadingScrim(values["ui.readingScrim"]));
+        setCodeFont(sanitizeCodeFontId(values["ui.codeFont"]));
+        setCodeFontCustom(sanitizeCustomFontFamily(values["ui.codeFontCustom"]));
+        setCodeFontSize(sanitizeCodeFontSize(values["ui.codeFontSize"]));
+        setCodeLineHeight(sanitizeCodeLineHeight(values["ui.codeLineHeight"]));
+        if (typeof values["ui.codeLigatures"] === "boolean") {
+          setCodeLigatures(values["ui.codeLigatures"]);
+        }
         setFeatures(sanitizeFeatureFlags(values["ui.features"]));
         setThemePreference(sanitizeThemePreference(values["ui.theme"]));
         const mode = values["ui.colorMode"];
@@ -807,6 +952,24 @@ export function App(): ReactNode {
   useEffect(() => {
     if (!preferencesLoaded) return;
     const timer = window.setTimeout(() => {
+      const values = {
+        "ui.codeFont": codeFont,
+        "ui.codeFontCustom": codeFontCustom,
+        "ui.codeFontSize": codeFontSize,
+        "ui.codeLineHeight": codeLineHeight,
+        "ui.codeLigatures": codeLigatures,
+      };
+      preferencesRef.current = { ...preferencesRef.current, ...values };
+      savePreferences(values).catch(() => {
+        // Offline mode: preference persistence is best effort.
+      });
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [codeFont, codeFontCustom, codeFontSize, codeLineHeight, codeLigatures, preferencesLoaded]);
+
+  useEffect(() => {
+    if (!preferencesLoaded) return;
+    const timer = window.setTimeout(() => {
       preferencesRef.current = { ...preferencesRef.current, "ui.colorMode": colorMode };
       savePreferences({ "ui.colorMode": colorMode }).catch(() => {
         // Offline mode: preference persistence is best effort.
@@ -855,6 +1018,19 @@ export function App(): ReactNode {
   useEffect(() => {
     if (!features.legend && legendOpen) setLegendOpen(false);
   }, [features.legend, legendOpen]);
+
+  useEffect(() => {
+    if (!features.relations && relationsOpen) setRelationsOpen(false);
+  }, [features.relations, relationsOpen]);
+
+  useEffect(() => {
+    if (!features.aiExplain && aiOpen) setAiOpen(false);
+  }, [features.aiExplain, aiOpen]);
+
+  useEffect(() => {
+    setAiOpen(false);
+    setAiFileId(null);
+  }, [workspace.project?.id, workspace.openEpoch]);
 
   useEffect(() => {
     if (!preferencesHydrated.current) {
@@ -906,10 +1082,6 @@ export function App(): ReactNode {
     });
   }, [snapshot, mode, project, layoutDataset, workspace.renderDataset]);
 
-  useEffect(() => {
-    if (backend.lastEvent) workspace.applyRealtimeEvent(backend.lastEvent);
-  }, [backend.lastEvent]);
-
 
   useEffect(() => {
     if (backend.epoch <= 0) return;
@@ -931,11 +1103,18 @@ export function App(): ReactNode {
       <TopBar
         projectName={currentProjectName}
         version={backend.version}
-        fileCount={currentDataset.stats.files}
-        folderCount={currentDataset.stats.folders}
         mode={mode}
         panelOpen={panelOpen}
         showSearch={features.search}
+        liveActive={Boolean(observatory.session)}
+        livePaused={observatory.paused}
+        onToggleLive={() => {
+          setAiOpen(false);
+          observatory.togglePanel();
+        }}
+        showRelations={features.relations}
+        relationsActive={relationsOpen}
+        onToggleRelations={() => setRelationsOpen((value) => !value)}
         busy={busy}
         search={search}
         onTogglePanel={() => setPanelOpen((value) => !value)}
@@ -970,6 +1149,16 @@ export function App(): ReactNode {
             onError={handleError}
             onEngineReady={handleEngineReady}
           />
+          {features.relations && relationsOpen ? (
+            <RelationsOverlay
+              engine={engine}
+              layout={layout}
+              overview={relations.overview}
+              neighborhood={relations.neighborhood}
+              focusId={relationsFocusId}
+              filters={relationFilters}
+            />
+          ) : null}
           {features.navigation ? (
             <MapNavigation
               items={breadcrumb}
@@ -1189,6 +1378,12 @@ export function App(): ReactNode {
           showDiagnostics={features.diagnostics}
           showMetadata={features.metadata}
           showLegend={features.legend}
+          showAI={features.aiExplain && mode === "project"}
+          onExplainAI={(fileId) => {
+            setAiFileId(fileId);
+            setAiOpen(true);
+            if (observatory.panelOpen) observatory.setPanelOpen(false);
+          }}
         />
       </div>
 
@@ -1198,6 +1393,51 @@ export function App(): ReactNode {
         onClose={() => setShortcutsOpen(false)}
       />
 
+      {observatory.panelOpen ? (
+        <Suspense fallback={null}>
+          <ObservatoryPanel
+            open
+            projectName={currentProjectName}
+            controller={observatory}
+          />
+        </Suspense>
+      ) : null}
+
+      {features.aiExplain && aiOpen ? (
+        <Suspense fallback={null}>
+          <AiExplainPanel
+            open
+            fileId={aiFileId}
+            filePath={aiFileNode?.path}
+            controller={ai}
+            onClose={() => setAiOpen(false)}
+          />
+        </Suspense>
+      ) : null}
+
+      {features.relations && relationsOpen ? (
+        <Suspense fallback={null}>
+          <RelationsPanel
+            open
+            controller={relations}
+            granularity={relationsGranularity}
+            effectiveGranularity={effectiveRelationGranularity}
+            filters={relationFilters}
+            focusId={relationsFocusId}
+            focusName={
+              selectedNode?.type === "file" ? selectedNode.path || selectedNode.name : undefined
+            }
+            canUseRelations={mode === "project" && Boolean(project)}
+            onGranularityChange={setRelationsGranularity}
+            onFiltersChange={setRelationFilters}
+            onNavigate={(id, line) => {
+              navigateToNode(id, line);
+            }}
+            onClose={() => setRelationsOpen(false)}
+          />
+        </Suspense>
+      ) : null}
+
       <SettingsDialog
         open={settingsOpen}
         features={features}
@@ -1205,6 +1445,16 @@ export function App(): ReactNode {
         onFeaturePreset={applyFeaturePreset}
         theme={themePreference}
         onThemeChange={setThemePreference}
+        codeFont={codeFont}
+        codeFontCustom={codeFontCustom}
+        codeFontSize={codeFontSize}
+        codeLineHeight={codeLineHeight}
+        codeLigatures={codeLigatures}
+        onCodeFontChange={(value) => setCodeFont(sanitizeCodeFontId(value))}
+        onCodeFontCustomChange={setCodeFontCustom}
+        onCodeFontSizeChange={(value) => setCodeFontSize(sanitizeCodeFontSize(value))}
+        onCodeLineHeightChange={(value) => setCodeLineHeight(sanitizeCodeLineHeight(value))}
+        onCodeLigaturesChange={setCodeLigatures}
         zoomSpeed={zoomSpeed}
         panSpeed={panSpeed}
         scrollMode={scrollMode}

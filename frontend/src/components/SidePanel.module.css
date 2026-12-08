@@ -602,3 +602,37 @@ details[open] > .sectionSummary::before {
   border: 1px solid var(--border-strong);
   border-radius: 3px;
 }
+.aiButton {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-height: 34px;
+  margin: 9px 0 4px;
+  padding: 0 10px;
+  color: var(--text);
+  background: var(--accent-soft);
+  border: 1px solid var(--border-accent);
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.aiButton:hover {
+  background: var(--accent-soft-hover);
+  border-color: var(--border-accent-hover);
+}
+
+.aiTag {
+  margin-left: auto;
+  padding: 1px 4px;
+  color: var(--experimental-fg);
+  background: var(--experimental-bg);
+  border: 1px solid var(--experimental-border);
+  border-radius: 3px;
+  font-size: 7px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}

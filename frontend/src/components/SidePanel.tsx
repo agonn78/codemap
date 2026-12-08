@@ -11,7 +11,7 @@ import { fileKindCss, FILE_KIND_LABELS } from "../canvas/renderer/theme";
 import { formatBytes, formatNumber } from "../utils/format";
 import { ALT_LABEL, MOD_LABEL, REVEAL_LABEL, SHIFT_LABEL } from "../utils/platform";
 import { revealFile } from "../services/api";
-import { CloseIcon, FileIcon, FolderIcon, TargetIcon } from "./icons";
+import { CloseIcon, FileIcon, FolderIcon, SparklesIcon, TargetIcon } from "./icons";
 import { CodeIntelPanel } from "./CodeIntelPanel";
 import { GitPanel } from "../features/git/GitPanel";
 import type { GitState } from "../features/git/useGit";
@@ -48,6 +48,8 @@ export interface SidePanelProps {
   readonly showDiagnostics: boolean;
   readonly showMetadata: boolean;
   readonly showLegend: boolean;
+  readonly showAI: boolean;
+  readonly onExplainAI: (fileId: string) => void;
 }
 
 const KIND_ORDER: readonly FileKind[] = [
@@ -120,6 +122,8 @@ export function SidePanel(props: SidePanelProps): ReactNode {
             showNotes={props.showNotes}
             showFavorites={props.showFavorites}
             showMetadata={props.showMetadata}
+            showAI={props.showAI}
+            onExplainAI={props.onExplainAI}
           />
         ) : (
           <Overview
@@ -258,6 +262,8 @@ function SelectedDetails(props: {
   showNotes: boolean;
   showFavorites: boolean;
   showMetadata: boolean;
+  showAI: boolean;
+  onExplainAI: (fileId: string) => void;
 }): ReactNode {
   const isFolder = props.node.type === "folder";
   const favorite = props.favoriteIds.includes(props.node.id);
@@ -322,6 +328,19 @@ function SelectedDetails(props: {
           <Detail label="Modifié" value={formatDate(props.node.modifiedAt)} />
         </div>
       )}
+
+      {props.node.type === "file" && props.showAI ? (
+        <button
+          type="button"
+          className={styles.aiButton}
+          onClick={() => props.onExplainAI(props.node.id)}
+          title="Expliquer ce fichier avec l'IA locale (expérimental)"
+        >
+          <SparklesIcon size={14} />
+          <span>Expliquer avec l'IA</span>
+          <span className={styles.aiTag}>Expérimental</span>
+        </button>
+      ) : null}
 
       {props.showNotes ? (
       <div className={styles.noteBox}>

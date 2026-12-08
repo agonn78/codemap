@@ -8,9 +8,11 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
+	"github.com/codemap-dev/codemap/backend/internal/ai"
 	"github.com/codemap-dev/codemap/backend/internal/browser"
 	"github.com/codemap-dev/codemap/backend/internal/config"
 	"github.com/codemap-dev/codemap/backend/internal/httpapi"
@@ -58,6 +60,21 @@ func run() error {
 	})
 	defer projects.Close()
 
+	aiManager, err := ai.New(ai.Options{
+		Store:       preferences,
+		Projects:    projects,
+		DataDir:     filepath.Dir(cfg.DataPath),
+		RuntimePath: cfg.AIRuntime,
+		Endpoint:    cfg.AIEndpoint,
+		ModelPath:   cfg.AIModel,
+		Version:     cfg.Version,
+		Logger:      logger,
+	})
+	if err != nil {
+		return err
+	}
+	defer aiManager.Close()
+
 	if cfg.Root != "" {
 		summary, openErr := projects.OpenPath(ctx, cfg.Root, nil)
 		if openErr != nil {
@@ -78,6 +95,7 @@ func run() error {
 		Store:     preferences,
 		Hub:       hub,
 		Projects:  projects,
+		AI:        aiManager,
 		Version:   cfg.Version,
 		Commit:    cfg.Commit,
 		BuildDate: cfg.BuildDate,

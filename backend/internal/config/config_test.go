@@ -31,3 +31,20 @@ func TestParseDefaults(t *testing.T) {
 		t.Fatalf("unexpected defaults: %+v", cfg)
 	}
 }
+func TestAIEndpointValidation(t *testing.T) {
+	valid := []string{"http://127.0.0.1:8081", "http://localhost:1234", "https://[::1]:9000"}
+	for _, value := range valid {
+		if !loopbackURL(value) {
+			t.Fatalf("valid AI endpoint rejected: %s", value)
+		}
+	}
+	invalid := []string{
+		"http://192.168.1.4:8081", "https://api.example.com", "ftp://127.0.0.1",
+		"http://user:pass@127.0.0.1:8080", "http://127.0.0.1:8080/admin",
+	}
+	for _, value := range invalid {
+		if loopbackURL(value) {
+			t.Fatalf("remote AI endpoint accepted: %s", value)
+		}
+	}
+}

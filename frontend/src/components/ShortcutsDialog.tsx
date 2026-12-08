@@ -59,6 +59,7 @@ const GROUPS = (scrollMode: ScrollMode): { title: string; items: Shortcut[] }[] 
       { keys: "H", action: "Afficher / masquer le HUD de zoom" },
       { keys: "M", action: "Afficher / masquer la mini-carte" },
       { keys: "L", action: "Afficher / masquer la légende" },
+      { keys: "R", action: "Afficher / masquer les relations" },
       { keys: "?", action: "Afficher cette aide" },
       { keys: "Échap", action: "Fermer la boîte de dialogue" },
     ],

@@ -25,7 +25,7 @@ et, en cas d'échec, `reason` (`missing`, `unsupported`, `package`, `empty`).
 | C# | lexical | 0,55–0,75 | `using`, classes/records, méthodes |
 | Java | lexical | 0,55–0,78 | `package`, `import`, types, méthodes |
 | Rust | lexical | 0,70–0,72 | `use`, `fn`, `struct`, `enum`, `trait`, `mod` |
-| C / C++ | lexical | 0,50–0,80 | `#include`, classes/structures, définitions |
+| C / C++ | lexical | 0,50–0,82 | `#include`, classes/structures, définitions |
 | SQL | lexical | 0,65 | `CREATE TABLE/VIEW/FUNCTION/...` |
 | PowerShell | lexical | 0,65–0,72 | `function`, `class` |
 
@@ -40,8 +40,35 @@ approximative ; c'est pourquoi la confiance reste ≤ 0,6 pour les fonctions.
 - **TypeScript/JavaScript** : chemins relatifs, extensions usuelles, puis
   `/index.*`. Les paquets nus sont externes.
 - **Python** : chemins relatifs en points, modules absolus, `__init__.py`.
-- **PHP/C#/Java/Rust/C/C++** : résolution best-effort par répertoire/paquet ;
-  sinon externe ou non résolu, sans invention d'arête.
+- **PHP/C#/Java/Rust** : résolution best-effort par répertoire/paquet ; sinon
+  externe ou non résolu, sans invention d'arête.
+- **C/C++** : les includes sont résolus selon les règles du compilateur. Un
+  include entre guillemets est d'abord cherché à côté du source, puis dans les
+  répertoires parents et les racines usuelles (`include`, `src`, `inc`,
+  `headers`). Un include entre chevrons suit le même parcours. Les extensions
+  `.h/.hpp/.hh/.hxx` et `.c/.cc/.cpp/.cxx` sont prises en compte. Un en-tête
+  système non trouvé reste `external` (`reason: system`). Un appariement par
+  nom de base est conservé comme `probable`, jamais comme certain.
+
+## Relations
+
+Le mode Relations agrège les imports résolus du projet et ajoute une relation
+heuristique `implementation` entre un fichier source C/C++ et son en-tête
+homonyme (même dossier prioritaire, puis racines `include/`). Chaque arête
+porte :
+
+- `kind` : `include`, `import`, `using`, `namespace`, `module`,
+  `implementation` ou `dependency` ;
+- `certainty` : `certain` (extraction et résolution ≥ 0,80), `probable`
+  (≥ 0,55) ou `approximate` (en dessous, et toujours pour l'appariement
+  source/en-tête) ;
+- `count` : imports identiques fusionnés ;
+- `resolved`, `external`, `reason`, `confidence`,
+  `resolutionConfidence` et `line`.
+
+L'index complet est construit une fois par projet, révision et génération
+d'index, puis mis en cache en mémoire. Les vues `overview` et
+`neighborhood` sont bornées sans recalculer tout le projet à chaque requête.
 
 ## Stockage
 
@@ -63,6 +90,8 @@ de l'analyseur provoque donc une ré-analyse, sans migration destructive.
 | GET | `/api/v1/symbols?q=&limit=` | Recherche de symboles par nom |
 | GET | `/api/v1/files/{id}/dependencies` | Imports sortants d'un fichier |
 | GET | `/api/v1/graph/dependencies?focus=&direction=&depth=` | Sous-graphe borné |
+| GET | `/api/v1/relations/overview?granularity=&maxEdges=` | Relations agrégées fichiers/dossiers |
+| GET | `/api/v1/relations/neighborhood?focus=&direction=&depth=` | Voisinage direct et indirect |
 
 `depth` est limité à 4, `direction` vaut `out`, `in` ou `both`. Le graphe est
 plafonné à 2 000 nœuds et 4 000 arêtes, avec `truncated: true` le cas échéant.
@@ -77,6 +106,17 @@ Le panneau latéral affiche, pour un fichier réel :
 - la liste des imports avec état résolu/externe et ligne ;
 - un mini-graphe SVG (focus + voisins, profondeur 1) indiquant la nature
   syntaxique de l'analyse.
+
+Le bouton **Relations** (barre supérieure, touche `R`) superpose une couche
+Canvas 2D à la carte, sans remplacer le moteur PixiJS. La granularité automatique
+passe en dossiers au-delà de 500 fichiers. Un fichier sélectionné charge son
+voisinage de profondeur 2 : dépendances sortantes, entrantes et indirectes. Le
+panneau latéral liste les dépendances sortantes, entrantes, indirectes et les
+modules liés, filtre par nature/certitude et permet d'ouvrir le fichier ou le
+dossier cible à la ligne concernée. Les traits pleins sont certains,
+les tirets probables et les pointillés approximatifs. Fonctionnalité
+**expérimentale** : l'analyse reste syntaxique, sans exécution ni résolution de
+build.
 
 ## Limites assumées
 

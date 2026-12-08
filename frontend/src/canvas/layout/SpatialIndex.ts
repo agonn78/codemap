@@ -1,4 +1,4 @@
-import type { FileBox } from "../../types/layout";
+import type { FileBox, MapBox } from "../../types/layout";
 import type { Rect } from "../../types/codemap";
 
 interface Cell {
@@ -6,11 +6,11 @@ interface Cell {
 }
 
 /**
- * Uniform grid over file boxes. Queries reuse an output array and a stamp array
+ * Uniform grid over map boxes. Queries reuse an output array and a stamp array
  * to avoid per-frame allocations and duplicate visits.
  */
-export class FileSpatialIndex {
-  private readonly items: readonly FileBox[];
+export class BoxSpatialIndex<T extends MapBox> {
+  private readonly items: readonly T[];
   private readonly cellSize: number;
   private readonly minX: number;
   private readonly minY: number;
@@ -20,7 +20,7 @@ export class FileSpatialIndex {
   private readonly stamps: Int32Array;
   private stamp = 0;
 
-  constructor(items: readonly FileBox[], bounds: Rect, cellSize = 640) {
+  constructor(items: readonly T[], bounds: Rect, cellSize = 640) {
     this.items = items;
     this.cellSize = Math.max(64, cellSize);
     this.minX = bounds.x;
@@ -43,7 +43,7 @@ export class FileSpatialIndex {
     });
   }
 
-  query(rect: Rect, out: FileBox[]): FileBox[] {
+  query(rect: Rect, out: T[]): T[] {
     out.length = 0;
     if (this.items.length === 0) return out;
 
@@ -92,6 +92,9 @@ export class FileSpatialIndex {
     return this.cells[row * this.columns + column];
   }
 }
+
+/** File-specific alias kept for the existing layout and hit-testing code. */
+export class FileSpatialIndex extends BoxSpatialIndex<FileBox> {}
 
 export function rectsIntersect(a: Rect, b: Rect): boolean {
   return (

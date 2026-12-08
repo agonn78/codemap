@@ -1,4 +1,9 @@
+import { createSSEParser } from "../features/ai/sse";
 import type {
+  AIDone,
+  AIMeta,
+  AISettings,
+  AIStatus,
   BatchContentResponse,
   ContentResponse,
   ContentSearchResponse,
@@ -13,6 +18,8 @@ import type {
   PickResult,
   ProjectExclusionsResponse,
   ProjectsResponse,
+  RelationGranularity,
+  RelationsGraph,
   SearchResponse,
   TreePage,
 } from "../types";
@@ -267,4 +274,176 @@ export function saveProjectExclusions(
     },
     300_000,
   );
+}
+export function fetchRelationsOverview(
+  granularity: RelationGranularity,
+  maxEdges = 800,
+): Promise<RelationsGraph> {
+  const params = new URLSearchParams({
+    granularity,
+    maxEdges: String(maxEdges),
+  });
+  return requestJson<RelationsGraph>(
+    "/api/v1/relations/overview?" + params.toString(),
+    undefined,
+    15_000,
+  );
+}
+
+export function fetchRelationsNeighborhood(
+  focus: string,
+  direction: "out" | "in" | "both" = "both",
+  depth = 2,
+  maxEdges = 1200,
+): Promise<RelationsGraph> {
+  const params = new URLSearchParams({
+    focus,
+    direction,
+    depth: String(depth),
+    maxEdges: String(maxEdges),
+  });
+  return requestJson<RelationsGraph>(
+    "/api/v1/relations/neighborhood?" + params.toString(),
+    undefined,
+    15_000,
+  );
+}
+export function fetchAIStatus(): Promise<AIStatus> {
+  return requestJson<AIStatus>("/api/v1/ai/status", undefined, 8_000);
+}
+
+export function saveAISettings(settings: AISettings): Promise<AISettings> {
+  return requestJson<AISettings>(
+    "/api/v1/ai/settings",
+    { method: "PUT", body: JSON.stringify(settings) },
+    8_000,
+  );
+}
+
+export function downloadAIModel(): Promise<{ download: AIStatus["model"]["download"] }> {
+  return requestJson<{ download: AIStatus["model"]["download"] }>(
+    "/api/v1/ai/model/download",
+    { method: "POST", body: "{}" },
+    15_000,
+  );
+}
+
+export function cancelAIModelDownload(): Promise<unknown> {
+  return requestJson<unknown>(
+    "/api/v1/ai/model/cancel",
+    { method: "POST", body: "{}" },
+    8_000,
+  );
+}
+
+export function deleteAIModel(): Promise<unknown> {
+  return requestJson<unknown>(
+    "/api/v1/ai/model/delete",
+    { method: "POST", body: "{}" },
+    8_000,
+  );
+}
+
+export function startAIEngine(): Promise<AIStatus> {
+  return requestJson<AIStatus>(
+    "/api/v1/ai/engine/start",
+    { method: "POST", body: "{}" },
+    190_000,
+  );
+}
+
+export function stopAIEngine(): Promise<AIStatus> {
+  return requestJson<AIStatus>(
+    "/api/v1/ai/engine/stop",
+    { method: "POST", body: "{}" },
+    15_000,
+  );
+}
+
+export function clearAICache(): Promise<unknown> {
+  return requestJson<unknown>(
+    "/api/v1/ai/cache/clear",
+    { method: "POST", body: "{}" },
+    8_000,
+  );
+}
+
+export interface AIStreamHandlers {
+  readonly onMeta: (meta: AIMeta) => void;
+  readonly onToken: (text: string) => void;
+  readonly onDone: (done: AIDone) => void;
+}
+
+export async function streamAIExplanation(
+  fileId: string,
+  force: boolean,
+  handlers: AIStreamHandlers,
+  signal?: AbortSignal,
+): Promise<void> {
+  let response: Response;
+  try {
+    response = await fetch("/api/v1/ai/explain", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+      body: JSON.stringify({ fileId, force }),
+      signal,
+    });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") throw error;
+    throw new ApiError("Le moteur IA local est indisponible.", 0);
+  }
+  if (!response.ok) {
+    let message = "Analyse IA refusée (" + response.status + ").";
+    try {
+      const body = (await response.json()) as { error?: string };
+      if (body.error) message = body.error;
+    } catch {
+      // Keep the status-based message.
+    }
+    throw new ApiError(message, response.status);
+  }
+  if (!response.body) throw new ApiError("Flux IA indisponible.", 0);
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let streamError: string | null = null;
+  let finished = false;
+  let malformed: string | null = null;
+  const parser = createSSEParser((message) => {
+    if (streamError) return;
+    let payload: unknown;
+    try {
+      payload = JSON.parse(message.data);
+    } catch {
+      malformed = "Réponse IA illisible.";
+      return;
+    }
+    if (message.event === "meta") {
+      handlers.onMeta(payload as AIMeta);
+    } else if (message.event === "token") {
+      const text = (payload as { text?: string }).text;
+      if (text) handlers.onToken(text);
+    } else if (message.event === "done") {
+      finished = true;
+      handlers.onDone(payload as AIDone);
+    } else if (message.event === "error") {
+      streamError = (payload as { message?: string }).message ?? "Erreur IA locale.";
+    }
+  });
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      parser.push(decoder.decode(value, { stream: true }));
+      if (streamError) break;
+    }
+    parser.flush();
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") throw error;
+    throw new ApiError("Flux IA interrompu.", 0);
+  } finally {
+    reader.releaseLock();
+  }
+  if (streamError) throw new ApiError(streamError, 502);
+  if (malformed) throw new ApiError(malformed, 502);
+  if (!finished) throw new ApiError("Flux IA interrompu avant la fin.", 502);
 }

@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   CodeMapDataset,
   PageFileNode,
-  PageNode,
   ProjectLoadProgress,
   ProjectRef,
   ProjectSummary,
@@ -21,10 +20,13 @@ import {
   saveProjectExclusions,
 } from "../../services/api";
 import { buildProjectDataset, mergeFileUpdates } from "./datasetAdapter";
+import { loadTreePages } from "./treeLoader";
+import { subscribeRealtime } from "../../hooks/useBackendStatus";
 
 const SEED_STEP = 104_729;
 const MAX_SEED = 2_147_483_647;
 const TREE_PAGE_SIZE = 2_000;
+const TREE_PAGE_CONCURRENCY = 4;
 
 export interface DatasetLoadOptions {
   readonly preserveCamera: boolean;
@@ -104,30 +106,24 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions = {}): Proj
         total: Math.max(1, summary.files + summary.folders),
         message: "Lecture de l'arbre…",
       });
-      const nodes: PageNode[] = [];
-      let offset = 0;
-      let total = summary.files + summary.folders;
-      let latest = summary;
       try {
-        for (;;) {
-          const page = await fetchTreePage(offset, TREE_PAGE_SIZE);
-          if (operationRef.current !== operation) return null;
-          latest = page.project;
-          total = page.total;
-          nodes.push(...page.nodes);
-          setLoading({
-            phase: options.preserveCamera ? "refresh" : "tree",
-            loaded: nodes.length,
-            total: Math.max(total, 1),
-            message: "Lecture de l'arbre…",
-          });
-          offset = page.offset + page.nodes.length;
-          if (offset >= page.total || page.nodes.length === 0) break;
-        }
-        if (operationRef.current !== operation) return null;
-        const dataset = buildProjectDataset(nodes, latest);
-        setProject(latest);
-        projectRef.current = latest;
+        const result = await loadTreePages(fetchTreePage, {
+          pageSize: TREE_PAGE_SIZE,
+          concurrency: TREE_PAGE_CONCURRENCY,
+          onProgress: (loaded, total) => {
+            setLoading({
+              phase: options.preserveCamera ? "refresh" : "tree",
+              loaded,
+              total: Math.max(total, 1),
+              message: "Lecture de l'arbre…",
+            });
+          },
+          isCancelled: () => operationRef.current !== operation,
+        });
+        if (!result || operationRef.current !== operation) return null;
+        const dataset = buildProjectDataset(result.nodes, result.project);
+        setProject(result.project);
+        projectRef.current = result.project;
         setMode("project");
         setRenderDataset(dataset);
         setDisplayDataset(dataset);
@@ -136,7 +132,7 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions = {}): Proj
           preserveSelection: options.preserveSelection,
         });
         if (options.openEpoch !== undefined) setOpenEpoch(options.openEpoch);
-        lastRevisionRef.current = latest.revision;
+        lastRevisionRef.current = result.project.revision;
         setLoading(null);
         setError(null);
         void refreshProjects();
@@ -283,6 +279,7 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions = {}): Proj
     (event: { readonly type: string; readonly payload?: unknown }) => {
       const payload = event.payload as
         | {
+            id?: string;
             projectId?: string;
             revision?: number;
             nodes?: PageFileNode[];
@@ -307,8 +304,9 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions = {}): Proj
         return;
       }
       if (event.type === "project.refreshed") {
-        if (!current || payload?.projectId !== current.id) return;
-        const revision = payload.revision ?? 0;
+        const refreshedId = payload?.id ?? payload?.projectId;
+        if (!current || refreshedId !== current.id) return;
+        const revision = payload?.revision ?? 0;
         if (revision <= lastRevisionRef.current) return;
         if (refreshTimerRef.current !== null) window.clearTimeout(refreshTimerRef.current);
         refreshTimerRef.current = window.setTimeout(() => {
@@ -327,6 +325,10 @@ export function useProjectWorkspace(options: ProjectWorkspaceOptions = {}): Proj
     },
     [loadTree],
   );
+
+  useEffect(() => {
+    return subscribeRealtime((event) => applyRealtimeEvent(event));
+  }, [applyRealtimeEvent]);
 
   return {
     renderDataset,

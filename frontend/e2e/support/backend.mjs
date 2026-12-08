@@ -8,6 +8,7 @@
  * created and passed via --root for project/Git Intelligence tests.
  */
 import { execFileSync, spawn } from "node:child_process";
+import { createServer } from "node:http";
 import {
   appendFileSync,
   existsSync,
@@ -51,6 +52,65 @@ if (!existsSync(binaryPath)) {
   process.exit(1);
 }
 
+// Local llama-server double for deterministic AI Explain tests. It exposes
+// only the tiny /health and OpenAI-compatible chat surface CodeMap uses.
+const fakeAI = createServer((request, response) => {
+  if (request.url === "/health") {
+    response.writeHead(200, { "Content-Type": "application/json" });
+    response.end('{"status":"ok"}');
+    return;
+  }
+  if (request.url !== "/v1/chat/completions") {
+    response.writeHead(404);
+    response.end();
+    return;
+  }
+  request.resume();
+  request.on("end", () => {
+    const text = [
+      "## Résumé",
+      "Le fichier est le point d'entrée du programme de démonstration.",
+      "",
+      "## Fonctionnement",
+      "Il initialise le service et délègue le travail aux modules voisins.",
+      "",
+      "## Responsabilités",
+      "- Démarrer le programme.",
+      "- Appeler les fonctions utilitaires.",
+      "",
+      "## Dépendances",
+      "- Les imports détectés par CodeMap.",
+      "",
+      "## Architecture",
+      "Ce fichier se situe à la racine du module principal.",
+      "",
+      "## Points importants",
+      "- Vérifier les erreurs au démarrage.",
+      "",
+      "## Limites",
+      "Analyse de démonstration, contexte volontairement limité.",
+      "",
+    ].join("\n");
+    response.writeHead(200, {
+      "Content-Type": "text/event-stream",
+      "Cache-Control": "no-store",
+      Connection: "keep-alive",
+    });
+    for (const token of text.match(/[^\n]*\n|[^\n]+/g) ?? []) {
+      response.write(
+        "data: " +
+          JSON.stringify({ choices: [{ delta: { content: token } }] }) +
+          "\n\n",
+      );
+    }
+    response.write("data: [DONE]\n\n");
+    response.end();
+  });
+});
+await new Promise((resolve) => fakeAI.listen(0, "127.0.0.1", resolve));
+const aiPort = fakeAI.address().port;
+console.log("[e2e] fake llama-server on 127.0.0.1:" + aiPort);
+
 let root = null;
 if (useFixture) {
   root = createGitFixture(path.join(runDir, "fixture-repo"));
@@ -61,6 +121,7 @@ const args = [
   `--addr=127.0.0.1:${port}`,
   `--data=${dataPath}`,
   "--resume=false",
+  `--ai-endpoint=http://127.0.0.1:${aiPort}`,
 ];
 if (root) args.push(`--root=${root}`);
 
@@ -81,6 +142,7 @@ child.on("error", (error) => {
   process.exit(1);
 });
 child.on("exit", (code, signal) => {
+  fakeAI.close();
   // Best-effort cleanup of the throwaway SQLite data and fixture repository.
   try {
     rmSync(runDir, { recursive: true, force: true });
@@ -98,6 +160,7 @@ child.on("exit", (code, signal) => {
 function createGitFixture(dir) {
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(path.join(dir, "src"), { recursive: true });
+  mkdirSync(path.join(dir, "include"), { recursive: true });
   mkdirSync(path.join(dir, "docs"), { recursive: true });
 
   writeFileSync(
@@ -129,6 +192,45 @@ function createGitFixture(dir) {
   writeFileSync(
     path.join(dir, "docs", "guide.md"),
     "# Guide\n\nFixture documentation used by the accessibility audit.\n",
+  );
+  // C fixture: exercises include resolution, source/header pairing and the
+  // Relations mode. Keep the graph small and deterministic.
+  writeFileSync(
+    path.join(dir, "include", "util.h"),
+    ["#ifndef UTIL_H", "#define UTIL_H", "int util_add(int a, int b);", "#endif", ""].join("\n"),
+  );
+  writeFileSync(
+    path.join(dir, "src", "example.h"),
+    [
+      "#ifndef EXAMPLE_H",
+      "#define EXAMPLE_H",
+      '#include <util.h>',
+      "int example_value(void);",
+      "#endif",
+      "",
+    ].join("\n"),
+  );
+  writeFileSync(
+    path.join(dir, "src", "example.c"),
+    [
+      '#include "example.h"',
+      "",
+      "int example_value(void) {",
+      "  return util_add(20, 22);",
+      "}",
+      "",
+    ].join("\n"),
+  );
+  writeFileSync(
+    path.join(dir, "src", "main.c"),
+    [
+      '#include "example.h"',
+      "",
+      "int main(void) {",
+      "  return example_value();",
+      "}",
+      "",
+    ].join("\n"),
   );
   writeFileSync(path.join(dir, ".gitignore"), "node_modules/\ndist/\n");
 

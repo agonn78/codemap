@@ -34,10 +34,13 @@ type Dependency struct {
 // invents an edge: unresolved and external imports are returned as such.
 func ResolveImports(files []FileRef, entries []StoredImport) []Dependency {
 	byPath := make(map[string]FileRef, len(files))
+	byBase := make(map[string][]FileRef, len(files))
 	dirs := make(map[string]struct{}, len(files))
 	languageOf := make(map[string]string, len(files))
 	for _, file := range files {
 		byPath[file.Path] = file
+		base := path.Base(file.Path)
+		byBase[base] = append(byBase[base], file)
 		languageOf[file.ID] = file.Language
 		dir := path.Dir(file.Path)
 		for {
@@ -59,17 +62,24 @@ func ResolveImports(files []FileRef, entries []StoredImport) []Dependency {
 			Method:     entry.Method,
 			Confidence: entry.Confidence,
 		}
-		resolve(&dependency, byPath, dirs, languageOf[entry.FileID])
+		resolve(&dependency, byPath, byBase, dirs, languageOf[entry.FileID])
 		dependencies = append(dependencies, dependency)
 	}
 	return dependencies
 }
 
-func resolve(dependency *Dependency, byPath map[string]FileRef, dirs map[string]struct{}, language string) {
+func resolve(dependency *Dependency, byPath map[string]FileRef, byBase map[string][]FileRef, dirs map[string]struct{}, language string) {
 	specifier := strings.TrimSpace(dependency.Specifier)
 	if specifier == "" {
 		dependency.TargetKind = "unresolved"
 		dependency.Reason = "empty"
+		return
+	}
+	// C/C++ include paths follow compiler search rules, not package rules.
+	// They are handled before the generic external check so that a project
+	// header is never mistaken for a system package.
+	if (language == "C" || language == "C++") && isCInclude(dependency.Kind) {
+		resolveCInclude(dependency, byPath, byBase)
 		return
 	}
 	if isExternalSpecifier(specifier, language) {
@@ -163,7 +173,10 @@ func matchDirectory(specifier string, dirs map[string]struct{}, replaceDots bool
 	return best
 }
 
-var extensions = []string{".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".php", ".go"}
+var extensions = []string{
+	".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".php", ".go",
+	".h", ".hpp", ".hh", ".hxx", ".c", ".cc", ".cpp", ".cxx", ".m", ".mm",
+}
 
 func lookupFile(base string, byPath map[string]FileRef) (FileRef, bool) {
 	base = strings.TrimSuffix(base, "/")
@@ -184,4 +197,119 @@ func lookupFile(base string, byPath map[string]FileRef) (FileRef, bool) {
 		return file, true
 	}
 	return FileRef{}, false
+}
+
+// isCInclude reports whether the raw import is a C/C++ preprocessor include.
+func isCInclude(kind string) bool {
+	return kind == "include" || kind == "include-system"
+}
+
+// resolveCInclude resolves quoted and angle-bracket includes against the
+// project. Quoted includes are searched next to the source first; all
+// includes then walk the ancestor directories and the common include roots.
+// A unique basename match is kept as a probable relation, never as certain.
+func resolveCInclude(dependency *Dependency, byPath map[string]FileRef, byBase map[string][]FileRef) {
+	specifier := strings.TrimSpace(dependency.Specifier)
+	if specifier == "" {
+		dependency.TargetKind = "unresolved"
+		dependency.Reason = "empty"
+		return
+	}
+	local := dependency.Kind == "include"
+	clean := strings.TrimPrefix(path.Clean(specifier), "/")
+	if clean == "." || clean == "" {
+		dependency.TargetKind = "unresolved"
+		dependency.Reason = "empty"
+		return
+	}
+
+	type candidate struct {
+		value      string
+		resolution float64
+		reason     string
+	}
+	candidates := make([]candidate, 0, 12)
+	fromDir := path.Dir(dependency.FromPath)
+	if local {
+		candidates = append(candidates, candidate{
+			value:      path.Join(fromDir, clean),
+			resolution: 0.95,
+			reason:     "relative",
+		})
+	}
+	for dir := fromDir; ; dir = path.Dir(dir) {
+		candidates = append(candidates, candidate{
+			value:      path.Join(dir, clean),
+			resolution: 0.9,
+			reason:     "ancestor",
+		})
+		if dir == "." || dir == "/" || dir == "" {
+			break
+		}
+	}
+	for _, root := range []string{"include", "src", "inc", "headers"} {
+		candidates = append(candidates, candidate{
+			value:      path.Join(root, clean),
+			resolution: 0.84,
+			reason:     "include-root",
+		})
+	}
+
+	seen := make(map[string]struct{}, len(candidates))
+	for _, entry := range candidates {
+		value := strings.TrimPrefix(path.Clean(entry.value), "/")
+		if value == "" || value == "." {
+			continue
+		}
+		if _, ok := seen[value]; ok {
+			continue
+		}
+		seen[value] = struct{}{}
+		if file, ok := lookupFile(value, byPath); ok {
+			setResolvedFile(dependency, file, entry.resolution, entry.reason)
+			return
+		}
+	}
+
+	// Header-only include roots are common (for example -Iinclude). A unique
+	// or clearly preferred basename match is useful but deliberately probable.
+	if matches := byBase[path.Base(clean)]; len(matches) > 0 {
+		best := matches[0]
+		bestScore := -1
+		for _, file := range matches {
+			score := 0
+			if file.Path == clean || strings.HasSuffix(file.Path, "/"+clean) {
+				score += 2
+			}
+			if strings.HasPrefix(file.Path, "include/") || strings.HasPrefix(file.Path, "inc/") {
+				score++
+			}
+			if score > bestScore || (score == bestScore && len(file.Path) < len(best.Path)) {
+				best = file
+				bestScore = score
+			}
+		}
+		setResolvedFile(dependency, best, 0.6, "basename")
+		return
+	}
+
+	if !local {
+		dependency.TargetKind = "external"
+		dependency.External = true
+		dependency.Reason = "system"
+		dependency.Resolution = 0.8
+		return
+	}
+	dependency.TargetKind = "unresolved"
+	dependency.Reason = "missing"
+	dependency.Resolution = 0
+}
+
+func setResolvedFile(dependency *Dependency, file FileRef, resolution float64, reason string) {
+	dependency.ToFileID = file.ID
+	dependency.ToPath = file.Path
+	dependency.TargetKind = "file"
+	dependency.Resolved = true
+	dependency.Reason = reason
+	dependency.Resolution = resolution
 }

@@ -36,6 +36,8 @@ export function MapCanvas(props: MapCanvasProps): ReactNode {
     const host = hostRef.current;
     if (!host) return;
 
+    const rendererParam = new URLSearchParams(window.location.search).get("renderer");
+    const instancedFiles = rendererParam !== "graphics";
     const engine = new MapEngine(host, {
       onSnapshot: (snapshot) => callbacksRef.current.onSnapshot(snapshot),
       onSelection: (selection) => callbacksRef.current.onSelection(selection),
@@ -43,7 +45,7 @@ export function MapCanvas(props: MapCanvasProps): ReactNode {
       onLayoutStatus: (busy) => callbacksRef.current.onLayoutStatus(busy),
       onActivate: (selection, target) => callbacksRef.current.onActivate(selection, target),
       onError: (message) => callbacksRef.current.onError(message),
-    });
+    }, { instancedFiles });
     engineRef.current = engine;
     if (import.meta.env.DEV) {
       (window as Window & { __codemap?: MapEngine }).__codemap = engine;

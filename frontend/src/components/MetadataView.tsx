@@ -18,7 +18,7 @@ const theme = EditorView.theme(
     },
     ".cm-content": {
       caretColor: "transparent",
-      fontFamily: '"Cascadia Mono", "SFMono-Regular", Consolas, monospace',
+      fontFamily: 'var(--code-font-family, "Cascadia Mono", "SFMono-Regular", Consolas, monospace)',
       padding: "8px 0",
     },
     ".cm-line": { padding: "0 10px 0 6px" },
@@ -33,7 +33,7 @@ const theme = EditorView.theme(
     ".cm-scroller": {
       overflow: "auto",
       maxHeight: "176px",
-      fontFamily: '"Cascadia Mono", "SFMono-Regular", Consolas, monospace',
+      fontFamily: 'var(--code-font-family, "Cascadia Mono", "SFMono-Regular", Consolas, monospace)',
     },
   },
   { dark: true },

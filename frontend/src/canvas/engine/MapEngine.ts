@@ -18,7 +18,11 @@ import { DEFAULT_PAN_SPEED, sanitizePanSpeed } from "../camera/panSpeed";
 import { DEFAULT_SCROLL_MODE, sanitizeScrollMode, type ScrollMode } from "../camera/scrollMode";
 import { panStepForKey } from "../camera/keyboardPan";
 import { zoomActionForKey } from "../camera/keyboardZoom";
-import { FileSpatialIndex, rectContainsPoint, rectsIntersect } from "../layout/SpatialIndex";
+import {
+  BoxSpatialIndex,
+  FileSpatialIndex,
+  rectContainsPoint,
+} from "../layout/SpatialIndex";
 import { IncrementalTreemapLayoutStrategy } from "../layout/IncrementalTreemapLayoutStrategy";
 import { LayoutCancelledError, LayoutRunner } from "../layout/LayoutRunner";
 import { resolveLod } from "../lod/lod";
@@ -40,6 +44,7 @@ export interface MapEngineOptions {
   readonly layoutStrategy?: LayoutStrategy;
   readonly useLayoutWorker?: boolean;
   readonly maxDevicePixelRatio?: number;
+  readonly instancedFiles?: boolean;
 }
 
 /** One rendered frame, delivered synchronously after the PixiJS render pass. */
@@ -77,6 +82,7 @@ export class MapEngine {
   private readonly layoutRunner: LayoutRunner;
   private readonly callbacks: MapEngineCallbacks;
   private readonly maxDevicePixelRatio: number;
+  private readonly instancedFiles: boolean;
   private zoomSpeed = DEFAULT_ZOOM_SPEED;
   private panSpeed = DEFAULT_PAN_SPEED;
   private scrollMode: ScrollMode = DEFAULT_SCROLL_MODE;
@@ -90,6 +96,7 @@ export class MapEngine {
   private dataset: CodeMapDataset | null = null;
   private layout: LayoutResult | null = null;
   private spatialIndex: FileSpatialIndex | null = null;
+  private folderIndex: BoxSpatialIndex<FolderBox> | null = null;
   private pendingDataset: CodeMapDataset | null = null;
   private pendingOptions: DatasetLoadOptions = {};
   private mounted = false;
@@ -98,6 +105,7 @@ export class MapEngine {
   private ready = false;
 
   private readonly visibleFolders: FolderBox[] = [];
+  private readonly folderScratch: FolderBox[] = [];
   private readonly visibleFiles: FileBox[] = [];
   private readonly hitScratch: FileBox[] = [];
   private profile: LodProfile = resolveLod(1);
@@ -126,6 +134,7 @@ export class MapEngine {
       useWorker: options.useLayoutWorker ?? options.layoutStrategy === undefined,
     });
     this.maxDevicePixelRatio = options.maxDevicePixelRatio ?? (IS_SAFARI ? 1.5 : 2);
+    this.instancedFiles = options.instancedFiles !== false;
   }
 
   async mount(): Promise<void> {
@@ -142,6 +151,7 @@ export class MapEngine {
         resolution: Math.min(window.devicePixelRatio || 1, this.maxDevicePixelRatio),
         autoDensity: true,
         powerPreference: "high-performance",
+        preference: this.instancedFiles ? "webgl" : undefined,
       });
     } catch (error) {
       this.callbacks.onError(
@@ -159,12 +169,17 @@ export class MapEngine {
     this.app = app;
     this.mounted = true;
     this.ready = true;
+    // The instanced path uses WebGL instanced attributes. WebGPU and canvas
+    // fallbacks keep the historical Graphics renderer.
+    const rendererName = (app.renderer as unknown as { name?: string }).name;
+    const useInstanced = this.instancedFiles && rendererName === "webgl";
     app.canvas.className = "codemap-canvas";
     app.canvas.setAttribute("aria-label", "Carte interactive du projet");
     app.canvas.setAttribute("role", "application");
+    app.canvas.dataset.renderer = useInstanced ? "instanced" : "graphics";
     this.host.appendChild(app.canvas);
 
-    this.renderer = new MapRenderer(app);
+    this.renderer = new MapRenderer(app, useInstanced);
     this.renderer.setColorMode(this.colorMode, this.gitStatuses);
     this.camera.setViewport(size.width, size.height);
     this.resize();
@@ -239,12 +254,14 @@ export class MapEngine {
     const previousSelection = options.preserveSelection ? this.selection : null;
     const buildStarted = performance.now();
     const spatialIndex = new FileSpatialIndex(layout.files, layout.bounds);
+    const folderIndex = new BoxSpatialIndex<FolderBox>(layout.folders, layout.bounds, 1_024);
     this.renderer.setLayout(layout, dataset);
     const buildMs = performance.now() - buildStarted;
 
     this.dataset = dataset;
     this.layout = layout;
     this.spatialIndex = spatialIndex;
+    this.folderIndex = folderIndex;
     this.buildMs = buildMs;
     if (!options.preserveCamera) {
       this.camera.fitRect(layout.bounds, 56, 2.5);
@@ -262,6 +279,7 @@ export class MapEngine {
     this.selection = nextSelection;
     this.renderer.setSelection(nextSelection?.id ?? null);
     this.visibleFolders.length = 0;
+    this.folderScratch.length = 0;
     this.visibleFiles.length = 0;
     this.hitScratch.length = 0;
     this.requestRender();
@@ -389,6 +407,15 @@ export class MapEngine {
     return this.profile;
   }
 
+  pulseFile(fileId: string, color: string): void {
+    const parsed = Number.parseInt(color.replace("#", ""), 16);
+    this.renderer?.pulseFile(
+      fileId,
+      Number.isFinite(parsed) ? parsed : 0x8ab4ff,
+    );
+    this.requestRender();
+  }
+
   setCameraState(state: CameraStateInput): void {
     if (
       !Number.isFinite(state.x) ||
@@ -428,10 +455,12 @@ export class MapEngine {
     this.dataset = null;
     this.layout = null;
     this.spatialIndex = null;
+    this.folderIndex = null;
     this.pendingDataset = null;
     this.pendingOptions = {};
     this.visibleFiles.length = 0;
     this.visibleFolders.length = 0;
+    this.folderScratch.length = 0;
     this.hitScratch.length = 0;
     this.selection = null;
     this.hoveredId = null;
@@ -449,6 +478,7 @@ export class MapEngine {
     this.fps.add(this.app.ticker.deltaMS);
     const now = performance.now();
     if (this.animation.update(now, this.camera)) this.dirty = true;
+    if (this.renderer?.hasPulses()) this.dirty = true;
 
     let updated = false;
     if (this.dirty) {
@@ -551,9 +581,25 @@ export class MapEngine {
 
     const viewport = this.camera.getVisibleWorldRect(40);
     this.visibleFolders.length = 0;
-    for (const folder of layout.folders) {
-      if (folder.isRoot || folder.depth > profile.folderMaxDepth) continue;
-      if (rectsIntersect(viewport, folder)) this.visibleFolders.push(folder);
+    if (this.folderIndex) {
+      this.folderScratch.length = 0;
+      this.folderIndex.query(viewport, this.folderScratch);
+      for (const folder of this.folderScratch) {
+        if (folder.isRoot || folder.depth > profile.folderMaxDepth) continue;
+        this.visibleFolders.push(folder);
+      }
+    } else {
+      for (const folder of layout.folders) {
+        if (folder.isRoot || folder.depth > profile.folderMaxDepth) continue;
+        if (
+          folder.x < viewport.x + viewport.width &&
+          folder.x + folder.width > viewport.x &&
+          folder.y < viewport.y + viewport.height &&
+          folder.y + folder.height > viewport.y
+        ) {
+          this.visibleFolders.push(folder);
+        }
+      }
     }
 
     this.visibleFiles.length = 0;

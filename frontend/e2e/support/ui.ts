@@ -3,11 +3,13 @@ import { expect, type Page } from "@playwright/test";
 export const DEMO_FILES = 1_200;
 
 /** Loads the deterministic demo map and waits until the first layout is done. */
-export async function loadDemo(page: Page, files = DEMO_FILES): Promise<void> {
-  await page.goto(`/?demo=${files}`);
+export async function loadDemo(
+  page: Page,
+  files = DEMO_FILES,
+  extraQuery = "",
+): Promise<void> {
+  await page.goto(`/?demo=${files}${extraQuery}`);
   await expect(page.locator("canvas.codemap-canvas")).toBeVisible();
-  // The demo button reads "Construction…" while the layout worker is busy.
-  await expect(page.getByRole("button", { name: /Démo/ })).toBeEnabled();
   // The badge is replaced once the first camera snapshot is published.
   await expect(page.getByText("Initialisation", { exact: true })).toHaveCount(0);
   await expect(page.getByText("Construction de la carte")).toHaveCount(0);
@@ -46,4 +48,12 @@ export async function openLegend(page: Page) {
     await toggle.click();
   }
   return page.getByRole("region", { name: "Légende des couleurs de la carte" });
+}
+/** Opens the top-bar Modes menu and toggles one experimental mode. */
+export async function toggleMode(page: Page, name: RegExp | string): Promise<void> {
+  await page.getByRole("button", { name: "Modes", exact: true }).click();
+  const menu = page.getByRole("menu", { name: "Modes expérimentaux" });
+  await expect(menu).toBeVisible();
+  await menu.getByRole("menuitemcheckbox", { name }).click();
+  await expect(menu).toBeHidden();
 }

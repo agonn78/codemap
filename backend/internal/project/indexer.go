@@ -112,6 +112,7 @@ func (m *Manager) indexOne(ctx context.Context, projectID, root string, file ind
 		_ = m.searchIndex.Delete(ctx, projectID, file.ID)
 		if m.intelStore != nil {
 			_ = m.intelStore.DeleteFile(ctx, projectID, file.ID)
+			m.bumpIntelEpoch()
 		}
 		return
 	}
@@ -120,6 +121,7 @@ func (m *Manager) indexOne(ctx context.Context, projectID, root string, file ind
 		_ = m.searchIndex.Delete(ctx, projectID, file.ID)
 		if m.intelStore != nil {
 			_ = m.intelStore.DeleteFile(ctx, projectID, file.ID)
+			m.bumpIntelEpoch()
 		}
 		return
 	}
@@ -140,6 +142,8 @@ func (m *Manager) indexOne(ctx context.Context, projectID, root string, file ind
 		analysis := intel.Analyze(file.ID, file.Path, file.Language, content)
 		if err := m.intelStore.Replace(ctx, projectID, analysis); err != nil {
 			m.logger.Warn("index intelligence", "error", err)
+		} else {
+			m.bumpIntelEpoch()
 		}
 	}
 }
@@ -227,6 +231,7 @@ func (m *Manager) indexProject(ctx context.Context, snapshot *Snapshot) {
 					_ = m.searchIndex.Delete(ctx, projectID, file.ID)
 					if m.intelStore != nil {
 						_ = m.intelStore.DeleteFile(ctx, projectID, file.ID)
+						m.bumpIntelEpoch()
 					}
 					if !sendReadResult(ctx, results, readResult{err: err}) {
 						return
@@ -285,6 +290,8 @@ func (m *Manager) indexProject(ctx context.Context, snapshot *Snapshot) {
 		if m.intelStore != nil && len(analyses) > 0 {
 			if err := m.intelStore.ReplaceBatch(ctx, projectID, analyses); err != nil {
 				m.logger.Warn("index intelligence batch", "error", err)
+			} else {
+				m.bumpIntelEpoch()
 			}
 		}
 		batch = batch[:0]
@@ -337,6 +344,9 @@ func (m *Manager) indexProject(ctx context.Context, snapshot *Snapshot) {
 	status.FinishedAt = time.Now().UTC().Format(time.RFC3339)
 	m.searchIndex.SetStatus(status)
 	m.broadcast("search.index.ready", status)
+	if m.intelStore != nil {
+		m.bumpIntelEpoch()
+	}
 	_ = totalBytes
 }
 

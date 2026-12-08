@@ -145,6 +145,14 @@ export class ReadingWindowManager {
     return this.records.find((record) => record.id === this.activeId)?.id ?? null;
   }
 
+  get windowCount(): number {
+    return this.records.length;
+  }
+
+  get mountedViewCount(): number {
+    return this.records.filter((record) => record.surface.isMounted).length;
+  }
+
   closeActiveWindow(): void {
     if (this.activeId) this.closeWindow(this.activeId);
   }
@@ -175,6 +183,7 @@ export class ReadingWindowManager {
     this.limitVisible(id);
     record.minimized = false;
     record.surface.element.style.display = "flex";
+    record.surface.resume();
     this.positionRecord(record);
     this.positionRecord(record);
     this.focusWindow(id);
@@ -185,6 +194,7 @@ export class ReadingWindowManager {
     const record = this.records.find((candidate) => candidate.id === id);
     if (!record) return;
     record.minimized = true;
+    record.surface.suspend();
     record.surface.element.style.display = "none";
     if (this.activeId === id) {
       const next = this.records.find((candidate) => !candidate.minimized);
@@ -329,11 +339,12 @@ export class ReadingWindowManager {
     if (this.options.dataset.source === "demo") {
       record.surface.setDocument(node, demoCodeFor(node));
       this.updateStatus(record, false);
-      record.surface.focus();
+      if (record.minimized) record.surface.suspend();
+      else record.surface.focus();
       return;
     }
     record.surface.setLoading(node);
-    record.surface.focus();
+    if (!record.minimized) record.surface.focus();
     const token = ++record.token;
     fetchFileContent(node.id, 0, CHUNK_BYTES)
       .then((response) => {
@@ -347,6 +358,7 @@ export class ReadingWindowManager {
         record.nextOffset = response.nextOffset ?? null;
         if (record.loadedBytes >= MAX_READ_BYTES) record.nextOffset = null;
         this.updateStatus(record, response.truncated && record.loadedBytes < MAX_READ_BYTES);
+        if (record.minimized) record.surface.suspend();
       })
       .catch((error: unknown) => {
         if (this.disposed || token !== record.token) return;
@@ -409,6 +421,7 @@ export class ReadingWindowManager {
     const victim = visible.find((record) => record.id !== keepId);
     if (!victim) return;
     victim.minimized = true;
+    victim.surface.suspend();
     victim.surface.element.style.display = "none";
     if (this.activeId === victim.id) this.activeId = keepId;
   }

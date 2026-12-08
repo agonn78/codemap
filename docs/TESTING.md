@@ -48,7 +48,19 @@ npm run test:e2e:chromium
 # Fonctionnel + axe sur Chromium, sans comparaison de pixels
 npm run test:e2e:smoke
 
-# Comme la CI optionnelle : Chromium + WebKit, sans les captures @visual
+# Mesures de performance (Chromium, 10k/100k + fenêtres de lecture)
+npm run test:perf
+
+# Test extrême 500k, optionnel et plus long
+CODEMAP_PERF_EXTREME=1 npx playwright test e2e/perf.spec.ts --project=chromium -g "500k"
+
+# Rendu instancié (défaut) et fallback Graphics
+npx playwright test e2e/app.spec.ts --project=chromium -g "instancié|graphique"
+
+# AI Live Observatory, Relations et AI Explain (fixture Git/C sur 8092)
+npx playwright test e2e/observatory.spec.ts e2e/relations.spec.ts e2e/ai.spec.ts
+
+# Comme la CI optionnelle : Chromium + WebKit, sans @visual ni @perf
 npm run test:e2e:ci
 
 # Régénérer les captures après un changement visuel volontaire
@@ -121,11 +133,19 @@ frontend/
 └── e2e/
     ├── app.spec.ts               démarrage, recherche/lecture, multi-fenêtres,
     │                             dock, côte à côte, comparaison, configuration,
-    │                             légende, Git
-    ├── a11y.spec.ts              audit axe des sept surfaces
+    │                             typographie du code, légende, Git, rendu
+    │                             instancié et fallback Graphics
+    ├── a11y.spec.ts              audit axe des onze surfaces
+    ├── perf.spec.ts              mesures @perf : démarrage, pan, mémoire,
+    │                             Graphics vs instancié, 500k
+    ├── observatory.spec.ts       AI Live Observatory : session, agents,
+    │                             timeline, pause, diff, création/suppression
+    ├── relations.spec.ts         Relations : overview, sélection C,
+    │                             inclusion, panneau et désactivation
+    ├── ai.spec.ts                AI Explain : faits, streaming, cache et relance
     ├── visual.spec.ts            captures @visual carte + lecture
     └── support/
-        ├── backend.mjs           lance une instance Go + données temporaires
+        ├── backend.mjs           instance Go + données temporaires + faux llama-server
         ├── build-backend.mjs     compile le binaire de test
         ├── fixtures.ts           reset des préférences, export de test/expect
         ├── a11y.ts               scan axe, seuils, exclusions, rapports
@@ -159,6 +179,17 @@ ne pas dépendre de la géométrie du treemap.
    `src/main.go`, diff de travail. Si Git est indisponible sur la machine,
    l'assertion devient explicitement souple et vérifie le message « Aucun dépôt
    Git détecté » au lieu d'échouer.
+7. AI Live Observatory : démarrage manuel, ajout/sélection de deux agents,
+   modification, création et suppression de fichiers, timeline, pause/direct,
+   diff Git initial puis MergeView incrémental.
+8. Relations : attente de l'index, activation du mode, panneau expérimental,
+   overview des inclusions C, sélection de `main.c`, section « Dépend de »
+   vers `example.h`, puis désactivation et retour à la carte normale.
+9. AI Explain : sélection de `main.go`, action « Expliquer avec l'IA »,
+   streaming du faux `llama-server`, sections Markdown, faits statiques,
+   réouverture depuis le cache et relance forcée.
+10. Typographie du code : choix d'une police, taille et interligne, aperçu,
+    application réelle à CodeMirror dans une fenêtre de lecture.
 
 ## 6. Audit axe
 
@@ -173,6 +204,9 @@ ne pas dépendre de la géométrie du treemap.
 | Légende | `section[aria-label="Légende des couleurs de la carte"]` |
 | Comparaison | `[role="dialog"][aria-labelledby="compare-title"]` |
 | Fenêtre de lecture | `[role="dialog"][aria-label^="Lecture de "]` |
+| AI Live Observatory | `aside[aria-label="AI Live Observatory"]` |
+| Relations | `aside[aria-label="Relations entre fichiers"]` |
+| AI Explain | `aside[aria-label="AI Explain"]` |
 
 Le test échoue sur les impacts `critical` et `serious`. Les violations
 détectées (même exclues) sont attachées au rapport HTML sous forme de JSON
@@ -230,7 +264,8 @@ Le job `e2e` de `.github/workflows/ci.yml` est conditionnel :
 1. ouvrir **Actions → ci → Run workflow** ;
 2. cocher `run_e2e` ;
 3. le job installe Chromium et WebKit, construit l'interface et le binaire Go,
-   puis exécute `npm run test:e2e:ci` (fonctionnel + axe, sans `@visual`) ;
+   puis exécute `npm run test:e2e:ci` (fonctionnel + axe, sans `@visual` ni
+   `@perf`) ;
 4. en cas d'échec, le rapport Playwright est publié comme artefact.
 
 Il ne s'exécute pas sur les pull requests pour ne pas alourdir la CI existante.

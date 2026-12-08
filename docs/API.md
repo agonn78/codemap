@@ -385,6 +385,116 @@ Liste les imports sortants, résolus ou non :
 Le graphe est plafonné (2 000 nœuds, 4 000 arêtes) et renvoie `truncated`.
 Chaque nœud porte `kind` : `file`, `package` ou `external`.
 
+## Relations (expérimental)
+
+Ces routes alimentent le mode **Relations** de la carte. Elles réutilisent les
+imports déjà extraits par l'intelligence de code, ajoutent la résolution des
+`#include` C/C++ et l'appariement source/en-tête, puis mettent l'index en cache
+par projet, révision et génération d'index. Aucune route ne modifie le projet.
+
+### GET /api/v1/relations/overview?granularity=folder&maxEdges=800
+
+- **granularity** : `file` ou `folder` (défaut) ;
+- **maxEdges** : 1 à 2 000, défaut 800.
+
+En granularité `folder`, les arêtes sont agrégées entre dossiers parents :
+`count`, nature dominante (`kinds`) et certitude dominante. La réponse est
+bornée et renvoie `hiddenEdges`, `truncated`, `external` (paquets hors carte)
+et `unresolved` (imports non résolus).
+
+~~~json
+{
+  "scope": "overview",
+  "granularity": "folder",
+  "nodes": [{"id": "d_src", "path": "src", "name": "src", "kind": "folder"}],
+  "edges": [{"from": "d_src", "to": "d_include", "kind": "include",
+             "certainty": "certain", "count": 2, "resolved": true,
+             "kinds": {"include": 1, "implementation": 1}}],
+  "totalEdges": 1, "hiddenEdges": 0, "files": 0, "folders": 2,
+  "external": 0, "unresolved": 0, "truncated": false
+}
+~~~
+
+### GET /api/v1/relations/neighborhood?focus=f_...&direction=both&depth=2&maxEdges=1200
+
+- **focus** : identifiant de fichier ou chemin relatif (obligatoire) ;
+- **direction** : `out`, `in`, `both` (défaut) ;
+- **depth** : 1 à 4, défaut 2 ;
+- **maxEdges** : 1 à 2 000, défaut 1 200.
+
+Chaque nœud porte `depth` (0 = focus) et `direct` (distance 1). Les arêtes
+conservent `fromPath`, `toPath`, `line`, `certainty`, `confidence` et
+`resolutionConfidence`. Le parcours est plafonné à 800 nœuds.
+
+## AI Explain (expérimental, local)
+
+Ces routes pilotent l'explication locale d'un fichier. Le moteur est un
+`llama-server` local ; le modèle Qwen3.5-2B Q5_K_M est téléchargé à la demande
+depuis Hugging Face. Aucun code n'est envoyé à un service externe.
+
+### GET /api/v1/ai/status
+
+Renvoie l'état du moteur, du modèle, des réglages et du cache :
+
+~~~json
+{
+  "experimental": true,
+  "engine": {"available": true, "external": false, "kind": "llama-server",
+             "state": "stopped", "modelLoaded": false, "idleUnloadSeconds": 300},
+  "model": {"id": "qwen3.5-2b-q5_k_m", "present": true, "verified": true,
+            "size": 1435238656, "expectedSize": 1435238656,
+            "download": {"state": "idle", "bytes": 0, "total": 1435238656}},
+  "settings": {"temperature": 0.2, "topP": 0.9, "maxTokens": 1400,
+               "contextSize": 8192, "threads": 0, "idleUnloadSeconds": 300,
+               "runtimePath": ""},
+  "cache": {"entries": 2},
+  "promptVersion": "ai-explain-v2"
+}
+~~~
+
+### GET/PUT /api/v1/ai/settings
+
+Lit ou remplace les paramètres d'inférence. Les valeurs sont bornées côté
+serveur. Modifier le contexte, les threads ou le chemin du moteur décharge le
+serveur courant.
+
+### POST /api/v1/ai/model/download
+
+Démarre le téléchargement du modèle (reprise possible, vérification SHA-256).
+Réponse **202** avec l'état de téléchargement. Polling via `/ai/status`.
+
+### POST /api/v1/ai/model/cancel · /delete
+
+Annule le téléchargement ou supprime le modèle local.
+
+### POST /api/v1/ai/engine/start · /stop
+
+Charge ou décharge le moteur local. Sans effet de bord sur les fichiers du
+projet.
+
+### POST /api/v1/ai/cache/clear
+
+Vide les explications en cache du projet actif.
+
+### POST /api/v1/ai/explain
+
+Corps : `{"fileId":"f_...","force":false}`. Réponse **`text/event-stream`** :
+
+~~~text
+event: meta
+data: {"fileId":"f_...","path":"src/main.go","cached":false,"model":"Qwen3.5-2B · Q5_K_M","facts":{...}}
+
+event: token
+data: {"text":"## Résumé\n"}
+
+event: done
+data: {"fileId":"f_...","cached":false,"durationMs":8421}
+~~~
+
+En cas d'erreur, un événement `error` porte un message français. Le cache est
+invalidé automatiquement par le hash du contenu, la taille et la date du
+fichier.
+
 ## Git (lecture seule)
 
 Ces routes décrivent le dépôt Git qui contient le projet actif. Elles

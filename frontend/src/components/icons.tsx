@@ -30,6 +30,33 @@ export function SearchIcon(props: IconProps) {
   );
 }
 
+export function SparklesIcon(props: IconProps) {
+  return (
+    <Base {...props}>
+      <path d="M12 3.5 13.8 9l5.5 1.8-5.5 1.8L12 18.1l-1.8-5.5L4.7 10.8 10.2 9 12 3.5Z" />
+      <path d="M19 16.5v3M17.5 18h3M5 5.5v2M4 6.5h2" />
+    </Base>
+  );
+}
+
+export function ChevronDownIcon(props: IconProps) {
+  return (
+    <Base {...props}>
+      <path d="m6 9.5 6 6 6-6" />
+    </Base>
+  );
+}
+
+export function LayersIcon(props: IconProps) {
+  return (
+    <Base {...props}>
+      <path d="m12 3.5 8.5 4.5-8.5 4.5L3.5 8 12 3.5Z" />
+      <path d="m3.5 12 8.5 4.5 8.5-4.5" />
+      <path d="m3.5 16 8.5 4.5 8.5-4.5" />
+    </Base>
+  );
+}
+
 export function TargetIcon(props: IconProps) {
   return (
     <Base {...props}>
@@ -52,6 +79,18 @@ export function MinusIcon(props: IconProps) {
   return (
     <Base {...props}>
       <path d="M5 12h14" />
+    </Base>
+  );
+}
+
+export function RelationsIcon(props: IconProps) {
+  return (
+    <Base {...props}>
+      <circle cx="6" cy="6" r="2.3" />
+      <circle cx="18" cy="9" r="2.3" />
+      <circle cx="9" cy="18" r="2.3" />
+      <path d="M8 7.2 15.8 8.4M7.2 8 8.4 15.6" />
+      <path d="m15.4 10.8-4.6 5.4" />
     </Base>
   );
 }

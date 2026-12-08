@@ -11,13 +11,14 @@
     "typecheck": "tsc -b --pretty false",
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck:e2e": "tsc --noEmit --strict --noUncheckedIndexedAccess --module ESNext --moduleResolution bundler --target ES2023 --lib ES2023,DOM --types node --skipLibCheck playwright.config.ts e2e/support/a11y.ts e2e/support/fixtures.ts e2e/support/ui.ts e2e/app.spec.ts e2e/a11y.spec.ts e2e/visual.spec.ts",
+    "typecheck:e2e": "tsc --noEmit --strict --noUncheckedIndexedAccess --module ESNext --moduleResolution bundler --target ES2023 --lib ES2023,DOM --types node --skipLibCheck playwright.config.ts e2e/support/a11y.ts e2e/support/fixtures.ts e2e/support/ui.ts e2e/app.spec.ts e2e/a11y.spec.ts e2e/visual.spec.ts e2e/perf.spec.ts e2e/observatory.spec.ts",
     "test:e2e:build": "npm run build && node e2e/support/build-backend.mjs",
     "test:e2e": "npm run test:e2e:build && playwright test",
     "test:e2e:chromium": "npm run test:e2e:build && playwright test --project=chromium",
-    "test:e2e:smoke": "npm run test:e2e:build && playwright test --project=chromium --grep-invert @visual",
-    "test:e2e:ci": "npm run test:e2e:build && playwright test --grep-invert @visual",
-    "test:e2e:update": "npm run test:e2e:build && playwright test --update-snapshots"
+    "test:e2e:smoke": "npm run test:e2e:build && playwright test --project=chromium --grep-invert \"@visual|@perf\"",
+    "test:e2e:ci": "npm run test:e2e:build && playwright test --grep-invert \"@visual|@perf\"",
+    "test:e2e:update": "npm run test:e2e:build && playwright test --update-snapshots",
+    "test:perf": "npm run test:e2e:build && playwright test e2e/perf.spec.ts --project=chromium"
   },
   "dependencies": {
     "@codemirror/lang-css": "^6.3.1",

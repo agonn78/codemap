@@ -4,9 +4,11 @@ import (
 	"flag"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // Release metadata is overridden at build time via -ldflags -X:
@@ -30,6 +32,10 @@ type Config struct {
 	MaxContentBytes int64
 	OpenBrowser     bool
 	Resume          bool
+	AIRuntime       string
+	AIEndpoint      string
+	AIModel         string
+	AIIdle          time.Duration
 	Commit          string
 	BuildDate       string
 }
@@ -53,6 +59,10 @@ func Parse(args []string) (Config, error) {
 	fs.Int64Var(&cfg.MaxContentBytes, "max-content-bytes", 512*1024, "maximum bytes returned per content request")
 	fs.BoolVar(&cfg.OpenBrowser, "open", true, "open the local interface in the default browser")
 	fs.BoolVar(&cfg.Resume, "resume", true, "reopen the last project when no --root is provided")
+	fs.StringVar(&cfg.AIRuntime, "ai-runtime", "", "path to the llama-server binary (default: PATH)")
+	fs.StringVar(&cfg.AIEndpoint, "ai-endpoint", "", "already running local llama-server endpoint (loopback only)")
+	fs.StringVar(&cfg.AIModel, "ai-model", "", "path to a GGUF model (default: CodeMap data/models)")
+	fs.DurationVar(&cfg.AIIdle, "ai-idle", 5*time.Minute, "unload the local AI model after this idle duration (0 disables)")
 
 	if err := fs.Parse(args); err != nil {
 		return Config{}, err
@@ -74,6 +84,12 @@ func Parse(args []string) (Config, error) {
 	}
 	if cfg.MaxContentBytes < 16*1024 || cfg.MaxContentBytes > 16*1024*1024 {
 		return Config{}, fmt.Errorf("max-content-bytes must be between 16384 and 16777216")
+	}
+	if cfg.AIIdle < 0 || cfg.AIIdle > 24*time.Hour {
+		return Config{}, fmt.Errorf("ai-idle must be between 0 and 24h")
+	}
+	if cfg.AIEndpoint != "" && !loopbackURL(cfg.AIEndpoint) {
+		return Config{}, fmt.Errorf("ai-endpoint must be a loopback HTTP URL")
 	}
 	return cfg, nil
 }
@@ -100,4 +116,22 @@ func defaultDataPath() (string, error) {
 		}
 	}
 	return filepath.Join(dir, "CodeMap", "codemap.db"), nil
+}
+func loopbackURL(raw string) bool {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return false
+	}
+	if parsed.Host == "" || (parsed.Path != "" && parsed.Path != "/") {
+		return false
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return false
+	}
+	host := parsed.Hostname()
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }

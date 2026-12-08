@@ -385,3 +385,155 @@ Le pic RSS inclut le binaire, l'index SQLite et le cache.
 - Alignement DOM ↔ caméra : ≤ 0,25 px sur 36 surfaces, y compris après
   redimensionnement 829 → 620 → 829 px.
 - Carte de lecture : police 12,5 px, thème sombre, recherche intégrée.
+
+## Mission 012 — fluidité, mémoire et grandes cartes
+
+### Optimisations livrées
+
+- **Labels** : grille spatiale `LabelGrid` au lieu du parcours linéaire de tous
+  les rectangles ; seuls les labels dont la caméra ou le layout change sont
+  recalculés.
+- **Rendu** : la grille, les contours de dossiers et les labels ne sont plus
+  redessinés à chaque frame si la caméra et la révision d'écran n'ont pas changé.
+- **Couleurs et thème** : les chunks visibles sont repeints immédiatement ; les
+  chunks hors écran sont marqués sales et repeints à leur entrée dans le
+  viewport. Un changement de thème ou de mode Git ne bloque plus toute la carte.
+- **Culling des dossiers** : `BoxSpatialIndex` indexe aussi les dossiers, ce qui
+  évite de parcourir toute la hiérarchie à chaque frame.
+- **Fenêtres de lecture** : les fenêtres minimisées libèrent leur instance
+  CodeMirror et conservent le texte en mémoire ; elles sont reconstruites à la
+  restauration. Maximum 4 éditeurs vivants pour 8 fenêtres ouvertes.
+- **Git** : interrogation periodique arrêtée quand le panneau est fermé et que
+  la carte n'est pas colorée par Git.
+- **Chargement de l'arbre** : les pages sont récupérées par un pool de 4
+  requêtes, puis réassemblées dans l'ordre. Le test unitaire vérifie la
+  concurrence et la cancellation.
+- **Micro-optimisations** : caches de méta-labels et de découpe de texte,
+  comparaison d'état sans allocation de chaînes par frame, suppression des
+  allocations par dossier dans le dessin écran.
+- **Préchargement** : CodeOverlay est préchargé pendant un `requestIdleCallback`
+  au lieu d'un timeout fixe de 1,5 s.
+- **Tests** : nouveau `e2e/perf.spec.ts` (démarrage, pan, mémoire, 100k, 500k)
+  et commande `npm run test:perf`.
+
+### Mesures locales (8 décembre 2026)
+
+Environnement : macOS, Playwright Chromium headless, viewport 1440 × 900,
+build de production embarqué, préférences par défaut. Les valeurs "pan" sont
+mesurées par une boucle `requestAnimationFrame` interne à la page, une touche
+de déplacement par frame.
+
+| Dataset | Prêt | Heap après GC | Pan p95 | Pan max | Frames > 20 ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 10 000 | 0,885–1,016 s | 17–21 Mo | **17,3–18,4 ms** | 21,8 ms | 0–1 / 115 |
+| 100 000 | 1,340–1,415 s | 73–82 Mo | **18,3–18,7 ms** | 23,9 ms | 1–2 / 115 |
+| 500 000 | 3,8–3,9 s | 326 Mo | **17,2–18,5 ms** | 27,6 ms | 4 / 115 |
+
+Le repos mesure environ 22 ms en headless (ordonnancement de l'onglet), tandis
+que le pan continu reste sous 24 ms. Le basculement de thème sur 100k prend
+**58–60 ms** dans ce même profil. Le test 500k est volontairement optionnel :
+
+~~~bash
+cd frontend
+npm run test:perf
+CODEMAP_PERF_EXTREME=1 npx playwright test e2e/perf.spec.ts --project=chromium -g "500k"
+~~~
+
+### Rendu instancié expérimental
+
+Le renderer de fichiers `InstancedFiles` remplace les `Graphics` par un quad
+unique et un buffer d'instances par chunk (origine, taille, couleur). Il est le
+**rendu par défaut** sur WebGL. `?renderer=graphics` force l'ancien rendu ;
+WebGPU/canvas retombent automatiquement sur `Graphics`.
+
+| Scénario | Prêt | Heap après GC | Pan p95 | Pan max | Frames > 20 ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 100k Graphics | 1,34–2,00 s | 73 Mo | 17,3–26,0 ms | 34,1 ms | 1–9 / 115 |
+| 100k instancié | 1,35–1,38 s | **54 Mo** | **17,4–17,6 ms** | 22,2 ms | 1 / 115 |
+| 500k Graphics | 3,81–3,83 s | 326 Mo | 17,7–18,6 ms | 28,0 ms | 3–5 / 115 |
+| 500k instancié | 3,77–3,84 s | **228 Mo** | **17,4–17,9 ms** | 25,0 ms | 3 / 115 |
+
+Gain principal : **−30 % de heap à 500k** et un pan légèrement plus stable.
+Le coût de démarrage est identique ; le changement de thème reste autour de
+60–78 ms car tous les buffers de couleur sont réécrits. Les mises à jour
+incrémentales ne reconstruisent que les chunks affectés.
+
+Test dédié : `npx playwright test e2e/perf.spec.ts --project=chromium -g "instancié"`.
+
+### AI Live Observatory
+
+Le mode Live reste hors du chemin chaud de la carte :
+
+- événements en mémoire, 200 maximum ;
+- cache de contenu borné à 200 fichiers et 256 Kio par capture ;
+- `lineDiff` (et MergeView) chargés à la demande, jamais dans le bundle initial ;
+- panneau et diff lazy-loadés ;
+- impulsions de carte limitées à 900 ms et déclenchées uniquement par un
+  événement sélectionné.
+
+Aucune mesure de coût du watcher Live n'est encore publiée ; le mode est
+manuel et n'altère pas les budgets de pan mesurés.
+
+### Chargement de l'arbre
+
+Mesure locale sur un projet synthétique de **6 061 nœuds** (6 000 fichiers,
+61 dossiers), backend réel, page de 2 000 nœuds, 4 pages :
+
+| Mode | Temps médian | Octets |
+| --- | ---: | ---: |
+| Séquentiel | 12,7–15,0 ms | 1,65 Mo |
+| Pool de 4 | **4,1–6,9 ms** | 1,65 Mo |
+
+Le gain augmente avec le nombre de pages : un projet de 38 000 nœuds nécessite
+19 pages. La mesure end-to-end 38k reste à faire sur le Mac de référence.
+
+### Fenêtres de lecture
+
+- 8 fichiers ouverts : **4 éditeurs CodeMirror vivants** (4 fenêtres visibles).
+- Les 4 fenêtres visibles minimisées : **0 éditeur vivant**.
+- Restauration d'une fenêtre : **1 éditeur** recréé depuis le texte conservé.
+- Le heap de la démo 1 200 fichiers reste autour de 23 Mo ; le gain principal
+  est le DOM/état CodeMirror libéré, mesuré par le nombre d'éditeurs.
+
+### Stress Node (500k)
+
+`CODEMAP_STRESS=1 npx vitest run src/canvas/stress.test.ts` :
+
+| Fichiers | Génération | Layout | Index | 1 000 requêtes | Ajout incrémental | Heap Node |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 500 000 | 877,8 ms | 324,0 ms | 11,7 ms | 40,3 ms | 97,0 ms | 707,2 Mo |
+
+Le layout et l'index restent linéaires et stables. La mémoire du dataset Node
+reste le prochain chantier structurel pour 500k (représentation compacte),
+même si le navigateur reste sous 350 Mo après GC dans ce profil.
+
+### Relations
+
+- Coût nul quand le mode est désactivé : aucun chargement de données, aucune
+  couche Canvas, aucun ticker supplémentaire.
+- Backend : index complet construit une fois par projet, révision et génération
+  d'index, puis cache mémoire. Les réponses sont plafonnées à 2 000 arêtes et
+  800 nœuds de voisinage ; la granularité dossiers est la vue par défaut au-delà
+  de 500 fichiers.
+- Rendu : couche Canvas 2D séparée, culling par boîte englobante, culling des
+  arêtes hors viewport, pas de state React par frame. L'animation est limitée
+  aux 180 arêtes du fichier sélectionné et respecte
+  `prefers-reduced-motion` ; la vue d'ensemble reste statique.
+- Aucun budget `@perf` dédié n'est publié pour ce mode en v1. Les tests de
+  performance existants (10k/100k/500k) s'exécutent mode Relations désactivé et
+  restent la référence des budgets de carte.
+
+### AI Explain
+
+- Aucun coût quand la fonctionnalité n'est pas utilisée : le modèle n'est pas
+  chargé et aucun processus llama.cpp ne tourne.
+- Le modèle Qwen3.5-2B Q5_K_M occupe **1,34 Gio sur disque**. La mémoire RAM
+  dépend de llama.cpp et de la taille de contexte ; elle n'est engagée que
+  pendant une explication, puis libérée après le délai d'inactivité (300 s par
+  défaut).
+- L'état du moteur est interrogé toutes les 1,5 s uniquement lorsque le panneau
+  AI Explain est ouvert.
+- Le contenu envoyé au modèle est plafonné à **24 Kio** ; le cache évite de
+  relancer une inférence sur un fichier inchangé.
+- Une seule inférence à la fois. Aucun budget CPU publié à ce jour : les temps
+  dépendent du processeur, du modèle et du nombre de tokens.

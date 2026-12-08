@@ -1,11 +1,26 @@
 import { describe, expect, it } from "vitest";
-import type { FileBox } from "../../types/layout";
+import type { FileBox, FolderBox } from "../../types/layout";
 import { generateDemoDataset } from "../../features/demo/generateDemoDataset";
-import { FileSpatialIndex, rectsIntersect } from "./SpatialIndex";
+import { BoxSpatialIndex, FileSpatialIndex, rectsIntersect } from "./SpatialIndex";
 import { TreemapLayoutStrategy } from "./TreemapLayoutStrategy";
 
 function makeBox(id: string, x: number, y: number, width = 20, height = 20): FileBox {
   return { id, kind: "file", x, y, width, height };
+}
+
+function makeFolder(id: string, x: number, y: number, width = 20, height = 20): FolderBox {
+  return {
+    id,
+    kind: "folder",
+    x,
+    y,
+    width,
+    height,
+    depth: 1,
+    headerHeight: 12,
+    content: { x, y: y + 12, width, height: height - 12 },
+    isRoot: false,
+  };
 }
 
 describe("FileSpatialIndex", () => {
@@ -61,5 +76,19 @@ describe("FileSpatialIndex", () => {
     expect(out.length).toBeLessThan(1_500);
     expect(new Set(out.map((box) => box.id)).size).toBe(out.length);
     expect(elapsed).toBeLessThan(1_500);
+  });
+});
+describe("BoxSpatialIndex", () => {
+  it("culls folders without scanning the full hierarchy", () => {
+    const folders = [
+      makeFolder("a", 0, 0, 30, 30),
+      makeFolder("b", 100, 0, 30, 30),
+      makeFolder("c", 0, 100, 30, 30),
+    ];
+    const index = new BoxSpatialIndex(folders, { x: 0, y: 0, width: 160, height: 160 }, 32);
+    const out: FolderBox[] = [];
+
+    index.query({ x: 95, y: -5, width: 45, height: 45 }, out);
+    expect(out.map((folder) => folder.id)).toEqual(["b"]);
   });
 });

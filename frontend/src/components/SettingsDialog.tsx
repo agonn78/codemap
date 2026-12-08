@@ -4,6 +4,14 @@ import { MAX_PAN_SPEED, MIN_PAN_SPEED } from "../canvas/camera/panSpeed";
 import type { ScrollMode } from "../canvas/camera/scrollMode";
 import { MAX_ZOOM_SPEED, MIN_ZOOM_SPEED } from "../canvas/camera/zoomSpeed";
 import {
+  CODE_FONT_OPTIONS,
+  MAX_CODE_FONT_SIZE,
+  MAX_CODE_LINE_HEIGHT,
+  MIN_CODE_FONT_SIZE,
+  MIN_CODE_LINE_HEIGHT,
+  type CodeFontId,
+} from "../canvas/code/codeTypography";
+import {
   FEATURE_DEFINITIONS,
   FEATURE_PRESETS,
   enabledFeatureCount,
@@ -31,6 +39,16 @@ export interface SettingsDialogProps {
   readonly onFeaturePreset: (preset: FeaturePreset) => void;
   readonly theme: ThemePreference;
   readonly onThemeChange: (value: ThemePreference) => void;
+  readonly codeFont: CodeFontId;
+  readonly codeFontCustom: string;
+  readonly codeFontSize: number;
+  readonly codeLineHeight: number;
+  readonly codeLigatures: boolean;
+  readonly onCodeFontChange: (value: CodeFontId) => void;
+  readonly onCodeFontCustomChange: (value: string) => void;
+  readonly onCodeFontSizeChange: (value: number) => void;
+  readonly onCodeLineHeightChange: (value: number) => void;
+  readonly onCodeLigaturesChange: (value: boolean) => void;
   readonly zoomSpeed: number;
   readonly panSpeed: number;
   readonly scrollMode: ScrollMode;
@@ -116,7 +134,12 @@ export function SettingsDialog(props: SettingsDialogProps): ReactNode {
                     }
                   />
                   <span className={styles.featureText}>
-                    <span>{feature.label}</span>
+                    <span className={styles.featureLabel}>
+                      {feature.label}
+                      {"experimental" in feature && feature.experimental ? (
+                        <span className={styles.featureExperimental}>Expérimental</span>
+                      ) : null}
+                    </span>
                     <span className={styles.featureHint}>{feature.hint}</span>
                   </span>
                 </label>
@@ -147,6 +170,80 @@ export function SettingsDialog(props: SettingsDialogProps): ReactNode {
             </div>
             <span className={styles.note}>
               Système suit le réglage clair/sombre de l'ordinateur.
+            </span>
+          </div>
+
+          <div className={styles.field}>
+            <span className={styles.fieldHead}>Police des fichiers</span>
+            <label className={styles.selectRow}>
+              <span>Police</span>
+              <select
+                value={props.codeFont}
+                onChange={(event) => props.onCodeFontChange(event.target.value as CodeFontId)}
+              >
+                {CODE_FONT_OPTIONS.map((option) => (
+                  <option key={option.id} value={option.id}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {props.codeFont === "custom" ? (
+              <input
+                className={styles.fontInput}
+                value={props.codeFontCustom}
+                onChange={(event) => props.onCodeFontCustomChange(event.target.value)}
+                placeholder="Ma police mono, monospace"
+                aria-label="Nom de la police personnalisée"
+                spellCheck={false}
+              />
+            ) : null}
+            <div className={styles.fieldHead}>
+              <label htmlFor="settings-code-font-size">Taille du code</label>
+              <output htmlFor="settings-code-font-size">{props.codeFontSize} px</output>
+            </div>
+            <input
+              id="settings-code-font-size"
+              className={styles.range}
+              type="range"
+              min={MIN_CODE_FONT_SIZE}
+              max={MAX_CODE_FONT_SIZE}
+              step={0.5}
+              value={props.codeFontSize}
+              onChange={(event) => props.onCodeFontSizeChange(Number(event.target.value))}
+            />
+            <div className={styles.fieldHead}>
+              <label htmlFor="settings-code-line-height">Interligne du code</label>
+              <output htmlFor="settings-code-line-height">
+                {props.codeLineHeight.toFixed(2).replace(".", ",")}
+              </output>
+            </div>
+            <input
+              id="settings-code-line-height"
+              className={styles.range}
+              type="range"
+              min={MIN_CODE_LINE_HEIGHT}
+              max={MAX_CODE_LINE_HEIGHT}
+              step={0.05}
+              value={props.codeLineHeight}
+              onChange={(event) => props.onCodeLineHeightChange(Number(event.target.value))}
+            />
+            <label className={styles.toggle}>
+              <input
+                type="checkbox"
+                checked={props.codeLigatures}
+                onChange={(event) => props.onCodeLigaturesChange(event.target.checked)}
+              />
+              Ligatures
+            </label>
+            <pre className={styles.codePreview} aria-label="Aperçu de la police du code">
+{`const items = list.filter((item) => item.size >= 12);
+const total = items.length;`}
+            </pre>
+            <span className={styles.note}>
+              S'applique aux fenêtres de lecture, aux diffs et aux aperçus de code.
+              Les tuiles de la carte gardent une taille adaptative. Les polices
+              doivent être installées sur le système.
             </span>
           </div>
 

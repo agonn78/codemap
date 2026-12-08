@@ -85,13 +85,68 @@
 - [x] Comparaison de deux fichiers (diff MergeView, ajouts/suppressions).
 - [ ] Blame et historique par ligne.
 
-## Mission 011 — Release engineering (infrastructure posée, pas de tag publié)
+## Mission 011 — Release engineering (terminée)
 
 - [x] Workflows séparés CI / Release, builds natifs Windows/Linux et smoke tests.
 - [x] Archives portables, métadonnées version/commit/date, `SHA256SUMS`.
 - [x] Release GitHub en brouillon puis publication, notes générées, dry-run manuel.
 - [x] Documentation `docs/RELEASE.md`, `docs/INSTALLATION.md`, `README.md`.
 - [x] Tags `v0.1.0`, `v0.1.1` et `v0.1.2` publiés avec archives et notes.
+
+## Mission 012 — performances, mémoire et grandes cartes
+
+- [x] Tests de performance navigateur : démarrage, pan, mémoire, 10k/100k/500k.
+- [x] Grille spatiale de labels et cache des labels/écran.
+- [x] Repeinte différée des chunks hors écran (thème et modes de couleur).
+- [x] Index spatial des dossiers pour le culling.
+- [x] Suspension des fenêtres CodeMirror minimisées (4 éditeurs vivants max).
+- [x] Interrogation Git arrêtée quand le panneau et le mode Git sont inactifs.
+- [x] Chargement de l'arbre par pool de 4 pages et préchargement CodeOverlay en idle.
+- [x] Micro-optimisations d'allocation (labels, méta-labels, dessin écran).
+- [x] Rendu instancié WebGL par défaut (`?renderer=graphics` en fallback), −30 % de heap à 500k.
+- [ ] Chemin WebGPU natif et validation visuelle dédiée du rendu instancié.
+- [x] Documentation et budgets `docs/PERFORMANCE.md`.
+
+## Mission 013 — AI Live Observatory (v1)
+
+- [x] Session Live manuelle, agents déclarés et identités colorées.
+- [x] Capture des modifications, timeline horodatée, pause et replay.
+- [x] Impulsions de la carte et diff ligne à ligne (Git initial puis incrémental).
+- [x] Détection des créations/suppressions via rafraîchissement structurel.
+- [ ] Détection automatique des agents, hooks optionnels et persistance des sessions.
+- [ ] Replay complet de l'état historique de la carte et polissage visuel.
+
+## Mission 014 — Relations (v1, expérimentale)
+
+- [x] Résolution des includes C/C++ locaux et chevrons, extensions source/en-tête.
+- [x] Appariement heuristique source ↔ en-tête, marqué approximatif.
+- [x] Modèle d'arêtes avec nature, certitude, comptage et raison.
+- [x] Cache backend par projet/révision/génération d'index.
+- [x] API overview agrégée fichiers/dossiers et voisinage profondeur 2.
+- [x] Couche Canvas 2D superposée, flèches courbes, certitude et animation.
+- [x] Panneau Relations, filtres, dépendances entrantes/sortantes/indirectes.
+- [x] Bouton Relations, raccourci R, libellé **Expérimental**.
+- [ ] Détection lexicale des appels de fonction et précision inter-modules.
+- [ ] Export du graphe et regroupement dynamique selon le zoom.
+
+## Mission 015 — AI Explain (v1, expérimentale)
+
+- [x] Panneau AI Explain, action depuis un fichier, libellé expérimental.
+- [x] Modèle Qwen3.5-2B Q5_K_M téléchargé à la demande, SHA-256 vérifié.
+- [x] Intégration locale `llama-server` (llama.cpp), démarrage à la demande,
+  déchargement après inactivité.
+- [x] Streaming SSE, prompt français structuré et faits statiques séparés.
+- [x] Cache local invalidé par contenu, taille et date du fichier.
+- [x] Réglages d'inférence et chemin du moteur dans le panneau.
+- [ ] Téléchargement/installation automatique du binaire llama.cpp.
+- [ ] Appels de fonction et contexte multi-fichiers plus riche.
+
+## Mission 016 — typographie du code
+
+- [x] Police locale ou personnalisée, taille, interligne et ligatures.
+- [x] Aperçu direct dans la configuration.
+- [x] Application aux fenêtres de lecture, diffs et aperçus de code.
+- [x] Persistance et réinitialisation.
 
 ## Mission 009 — qualité produit, mémoire et validation réelle (terminée)
 

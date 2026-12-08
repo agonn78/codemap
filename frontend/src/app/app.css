@@ -71,6 +71,9 @@
   --accent-contrast: #0b1119;
   --focus: #5d87c5;
   --gold: #c9a24a;
+  --experimental-fg: #e5c07b;
+  --experimental-bg: rgba(229, 192, 123, 0.15);
+  --experimental-border: rgba(229, 192, 123, 0.4);
 
   /* Status */
   --success: #5fb7a8;
@@ -116,6 +119,10 @@
   --cm-match: rgba(201, 162, 74, 0.35);
   --scrollbar: #293747;
   --mono: "Cascadia Mono", "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  --code-font-family: var(--mono);
+  --code-font-size: 13px;
+  --code-line-height: 1.65;
+  --code-font-ligatures: contextual;
 
   font-family: "Segoe UI", "Inter", system-ui, -apple-system, sans-serif;
   font-synthesis: none;
@@ -151,9 +158,9 @@
   --danger-bg-translucent: rgba(253, 241, 241, 0.97);
   --mark-bg: rgba(201, 162, 74, 0.2);
 
-  --diff-added-bg: rgba(34, 160, 96, 0.16);
+  --diff-added-bg: rgba(34, 160, 96, 0.12);
   --diff-added-gutter: #2f9d68;
-  --diff-removed-bg: rgba(205, 70, 70, 0.14);
+  --diff-removed-bg: rgba(205, 70, 70, 0.10);
   --diff-removed-gutter: #c55454;
   --diff-collapsed-bg: linear-gradient(
     to bottom,
@@ -177,9 +184,9 @@
   --text-secondary: #3b4a5e;
   --text-tertiary: #4d5d72;
   --muted: #5f6f85;
-  --muted-2: #66758a;
-  --faint: #7d8a9c;
-  --dim: #9aa6b6;
+  --muted-2: #5f6f85;
+  --faint: #5b6a7d;
+  --dim: #6f7f93;
 
   --accent: #2b68c6;
   --accent-strong: #2b68c6;
@@ -231,6 +238,9 @@
   --cm-selection-strong: rgba(47, 111, 208, 0.32);
   --cm-match: rgba(180, 130, 20, 0.22);
   --scrollbar: #b9c6d6;
+  --experimental-fg: #743a00;
+  --experimental-bg: #fdf0db;
+  --experimental-border: #e3bd82;
 }
 
 * {

@@ -36,7 +36,7 @@ function toColorStatus(file: GitStatusFile): GitFileStatus {
   }
 }
 
-export function useGit(projectId: string | null): GitState {
+export function useGit(projectId: string | null, poll = true): GitState {
   const [status, setStatus] = useState<GitStatusResponse | null>(null);
   const [commits, setCommits] = useState<readonly GitCommit[]>([]);
   const [loading, setLoading] = useState(false);
@@ -47,6 +47,14 @@ export function useGit(projectId: string | null): GitState {
 
   useEffect(() => {
     if (!projectId) {
+      setStatus(null);
+      setCommits([]);
+      setError(null);
+      return;
+    }
+    // Closed side panel and non-Git map mode: drop the stale snapshot and stop
+    // polling until Git becomes visible again.
+    if (!poll) {
       setStatus(null);
       setCommits([]);
       setError(null);
@@ -83,7 +91,7 @@ export function useGit(projectId: string | null): GitState {
       disposed = true;
       window.clearInterval(interval);
     };
-  }, [projectId, tick]);
+  }, [projectId, poll, tick]);
 
   const statuses = useMemo<ReadonlyMap<string, GitFileStatus>>(() => {
     const map = new Map<string, GitFileStatus>();

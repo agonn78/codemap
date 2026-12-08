@@ -193,7 +193,7 @@ var (
 	rustUse  = regexp.MustCompile(`^\s*(?:pub\s+)?use\s+([^;]+);`)
 
 	cDecl     = regexp.MustCompile(`^\s*(class|struct|union|enum)\s+([A-Za-z_]\w*)`)
-	cInclude  = regexp.MustCompile(`^\s*#\s*include\s*[<"]([^>"]+)[>"]`)
+	cInclude  = regexp.MustCompile(`^\s*#\s*include\s*([<"])([^>"]+)[>"]`)
 	cFunction = regexp.MustCompile(`^[A-Za-z_]\w*$`)
 
 	sqlDecl = regexp.MustCompile(`(?i)^\s*create\s+(?:or\s+replace\s+)?(table|view|function|procedure|trigger)\s+(?:if\s+not\s+exists\s+)?["'` + "`" + `]?([\w.]+)`)
@@ -406,7 +406,11 @@ func analyzeC(content string) ([]rawSymbol, []rawImport) {
 	for indexValue, line := range lines {
 		trimmed := strings.TrimSpace(line)
 		if match := cInclude.FindStringSubmatch(line); match != nil {
-			imports = append(imports, rawImport{specifier: match[1], kind: "include", line: indexValue + 1, method: "lexical", confidence: 0.8})
+			kind := "include"
+			if match[1] == "<" {
+				kind = "include-system"
+			}
+			imports = append(imports, rawImport{specifier: match[2], kind: kind, line: indexValue + 1, method: "lexical", confidence: 0.82})
 			continue
 		}
 		if match := cDecl.FindStringSubmatch(line); match != nil {

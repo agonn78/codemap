@@ -99,6 +99,7 @@ les numéros de ligne ; la sélection ou le double-clic ouvre la lecture.
 | Notes locales | note libre par fichier/dossier, stockée hors projet |
 | Fenêtres de lecture | 4 visibles / 8 ouvertes, dock de réduction, restauration, côte à côte |
 | Session de lecture | fichiers ouverts, géométrie et état réduit restaurés par projet |
+| Fenêtre minimisée | vue CodeMirror libérée, texte conservé, recréation à la restauration |
 | Comparaison | diff ligne à ligne MergeView entre deux fenêtres, ajouts/suppressions surlignés, 512 Kio par fichier |
 | Configuration | 14 interrupteurs de fonctionnalités + profils Tout activer / Mode épuré, persistés dans `ui.features` |
 | Voile de lecture | fond semi-transparent derrière la carte, sans bloquer la carte |
@@ -192,6 +193,29 @@ Captures :
 - `docs/img/mission8-demo-100k.png` — démonstration 100k avec contenu synthétique.
 - `docs/img/mission8-demo-500k.png` — démonstration 500k expérimentale.
 - `docs/img/mission9-map.png`, `mission9-reading.png`, `mission9-demo-100k.png` — itérations mission 009 (fil d'Ariane, thème sombre, densité 18 surfaces).
+
+## Typographie du code
+
+Le panneau **Configuration → Police des fichiers** permet de régler :
+
+- la police parmi des piles locales (Système, SF Mono, Cascadia Code,
+  JetBrains Mono, Fira Code, IBM Plex Mono, Menlo, Consolas) ou une police
+  personnalisée installée sur la machine ;
+- la taille, de **10 à 20 px** (défaut 13 px) ;
+- l'interligne, de **1,3 à 2,0** (défaut 1,65) ;
+- les ligatures.
+
+Les valeurs sont appliquées via les variables CSS --code-font-family,
+--code-font-size, --code-line-height et --code-font-ligatures, donc sans
+recréer les éditeurs CodeMirror. Elles concernent les fenêtres de lecture, les
+diffs, les aperçus de code et les blocs de code Markdown. Les aperçus miniatures
+de la carte utilisent la police choisie mais conservent leur taille adaptative
+au LOD, pour ne pas casser le rendu des tuiles. Les réglages sont persistés dans
+les préférences ui.codeFont, ui.codeFontSize, ui.codeLineHeight et
+ui.codeLigatures, et réinitialisables avec le bouton **Réinitialiser**.
+
+Les polices ne sont pas téléchargées : seules les polices déjà installées sur le
+système sont utilisées.
 
 ## Limites assumées
 

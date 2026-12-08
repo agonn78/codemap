@@ -236,3 +236,62 @@ export interface BatchContentItem {
 export interface BatchContentResponse {
   readonly items: readonly BatchContentItem[];
 }
+export type RelationKind =
+  | "include"
+  | "import"
+  | "using"
+  | "namespace"
+  | "module"
+  | "implementation"
+  | "dependency";
+
+export type RelationCertainty = "certain" | "probable" | "approximate";
+
+export type RelationGranularity = "file" | "folder";
+
+export interface RelationNode {
+  readonly id: string;
+  readonly path?: string;
+  readonly name: string;
+  readonly kind: "file" | "folder";
+  readonly language?: string;
+  readonly folderId?: string;
+  readonly depth?: number;
+  readonly direct?: boolean;
+}
+
+export interface RelationEdge {
+  readonly from: string;
+  readonly to: string;
+  readonly kind: RelationKind;
+  readonly certainty: RelationCertainty;
+  readonly count: number;
+  readonly resolved: boolean;
+  readonly external: boolean;
+  readonly confidence: number;
+  readonly resolutionConfidence: number;
+  readonly reason?: string;
+  readonly line?: number;
+  readonly fromPath?: string;
+  readonly toPath?: string;
+  readonly kinds?: Readonly<Record<string, number>>;
+}
+
+export interface RelationsGraph {
+  readonly scope: "overview" | "neighborhood";
+  readonly granularity: RelationGranularity;
+  readonly focus?: string;
+  readonly direction?: "out" | "in" | "both";
+  readonly depth?: number;
+  readonly nodes: readonly RelationNode[];
+  readonly edges: readonly RelationEdge[];
+  readonly totalEdges: number;
+  readonly hiddenEdges: number;
+  readonly files: number;
+  readonly folders: number;
+  readonly external: number;
+  readonly unresolved: number;
+  readonly kinds: Readonly<Record<string, number>>;
+  readonly truncated: boolean;
+  readonly generatedAt: string;
+}

@@ -19,6 +19,17 @@ export interface BackendStatus {
 
 const RETRY_DELAY_MS = 10_000;
 
+type RealtimeListener = (event: RealtimeEvent) => void;
+const realtimeListeners = new Set<RealtimeListener>();
+
+/** Subscribes to raw realtime events without creating a second WebSocket. */
+export function subscribeRealtime(listener: RealtimeListener): () => void {
+  realtimeListeners.add(listener);
+  return () => {
+    realtimeListeners.delete(listener);
+  };
+}
+
 export function useBackendStatus(): BackendStatus {
   const [status, setStatus] = useState<BackendStatus>({
     state: "checking",
@@ -67,16 +78,24 @@ export function useBackendStatus(): BackendStatus {
             eventCount += 1;
           }
           sequence += 1;
+          const event: RealtimeEvent = {
+            type: payload.type ?? "unknown",
+            payload: payload.payload,
+            sequence,
+          };
           setStatus((current) => ({
             ...current,
             state: "online",
             events: eventCount,
-            lastEvent: {
-              type: payload.type ?? "unknown",
-              payload: payload.payload,
-              sequence,
-            },
+            lastEvent: event,
           }));
+          for (const listener of realtimeListeners) {
+            try {
+              listener(event);
+            } catch {
+              // An observer must never break the realtime channel.
+            }
+          }
         } catch {
           // Malformed events must not break the visualization.
         }

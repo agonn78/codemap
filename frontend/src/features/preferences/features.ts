@@ -13,6 +13,19 @@ export const FEATURE_DEFINITIONS = [
     id: "codeIntel",
     label: "Intelligence du code",
     hint: "Symboles, imports et graphe de dépendances.",
+    experimental: true,
+  },
+  {
+    id: "relations",
+    label: "Relations",
+    hint: "Inclusions, imports, implémentations et dépendances entre fichiers.",
+    experimental: true,
+  },
+  {
+    id: "aiExplain",
+    label: "AI Explain",
+    hint: "Explication locale d'un fichier par Qwen3.5 via llama.cpp.",
+    experimental: true,
   },
   {
     id: "multiWindow",
@@ -97,6 +110,8 @@ export const MINIMAL_FEATURES: FeatureFlags = {
   ...DEFAULT_FEATURES,
   git: false,
   codeIntel: false,
+  relations: false,
+  aiExplain: false,
   multiWindow: false,
   favorites: false,
   notes: false,

@@ -190,6 +190,8 @@ export class CodeOverlayController {
     selectMs: number;
     staticMs: number;
     reading: string | null;
+    readingWindows: number;
+    readingViews: number;
   } {
     return {
       updates: this.updates,
@@ -203,6 +205,8 @@ export class CodeOverlayController {
       selectMs: this.selectMs,
       staticMs: this.staticMs,
       reading: this.windows.activeFileId,
+      readingWindows: this.windows.windowCount,
+      readingViews: this.windows.mountedViewCount,
     };
   }
 

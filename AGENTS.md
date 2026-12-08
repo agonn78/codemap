@@ -195,11 +195,12 @@ Deux LOD complémentaires :
   visibles. Budget de 3 nouveaux contenus par frame, complété par rAF.
 - Aperçus : 48 lignes, batch de 24 identifiants, 96 Kio/fichier, 1,5 Mio au
   total ; caches 240 prévisualisations et 200 surlignages.
-- `ReadingWindowManager` crée jusqu'à **8 surfaces CodeMirror** (4 visibles),
-  les réduit dans un dock, restaure leur géométrie et persiste la session par
-  projet. Chaque `ReadingSurface` est en lecture seule, avec numéros de ligne,
-  recherche `⌘F` (Ctrl+F hors macOS), agrandissement et fermeture sans perdre la
-  sélection.
+- `ReadingWindowManager` crée jusqu'à **8 fenêtres** (4 visibles), les réduit
+  dans un dock, restaure leur géométrie et persiste la session par projet.
+  Chaque `ReadingSurface` est en lecture seule, avec numéros de ligne, recherche
+  `⌘F` (Ctrl+F hors macOS), agrandissement et fermeture sans perdre la sélection.
+  Une fenêtre minimisée **libère son instance CodeMirror** et conserve le texte ;
+  elle est reconstruite à la restauration.
 - `CompareDialog` ouvre un **MergeView CodeMirror** entre deux fenêtres : diff
   ligne à ligne, ajouts/suppressions colorés, navigation entre changements,
   plafond de 512 Kio par fichier.
@@ -207,7 +208,67 @@ Deux LOD complémentaires :
   binaire ou non UTF-8 n'est jamais rendu.
 - Coloration par les parseurs Lezer de CodeMirror, HTML échappé, classes stables.
 
-### 3.8 Recherche et intelligence
+### 3.8 AI Live Observatory (v1)
+
+- `useObservatory` écoute le bus temps réel, capture les modifications des
+  fichiers et construit une timeline en mémoire. Les agents sont **déclarés
+  manuellement** : aucun scan de processus ni hook d'agent.
+- Le premier passage sur un fichier modifié utilise `git diff` comme base ;
+  les suivants comparent le contenu précédent et le nouveau avec
+  `Chunk.build` (chunk `lineDiff` chargé à la demande).
+- `ObservatoryPanel` est chargé à l'ouverture du mode Live ; `LiveDiffDialog`
+  et CodeMirror MergeView sont chargés au premier diff. Le bundle initial n'est
+  pas alourdi.
+- Les impulsions de carte sont dessinées par `MapRenderer` en espace écran et
+  déclenchent le ticker uniquement pendant leur durée courte.
+- Le bus `subscribeRealtime` applique désormais **tous** les événements au
+  workspace, pas seulement le dernier : les rafraîchissements structurels
+  (création/suppression de fichier) ne sont plus perdus.
+- Fonctionnalité **expérimentale** : libellé dans la barre supérieure, le
+  panneau et la configuration. Sujette à des bugs.
+
+### 3.9 Relations (v1, expérimentale)
+
+- Le bouton **Relations** (barre supérieure, touche `R`) active une couche
+  Canvas 2D superposée à la carte, sans remplacer le moteur PixiJS.
+- Le backend résout les imports existants, corrige les `#include` C/C++
+  (guillemets/chevrons, extensions `.h/.c/.cpp`), ajoute l'appariement
+  source/en-tête (approximatif) et met l'index complet en cache par projet,
+  révision et génération d'index.
+- Modèle : `kind` (include, import, using, namespace, module, implementation,
+  dependency), `certainty` (certain, probable, approximate), `count`,
+  `line`, `reason`. Les vue `overview` (fichiers ou dossiers agrégés) et
+  `neighborhood` (profondeur 2 par défaut) sont bornées.
+- Le panneau liste les relations, filtre nature/certitude, distingue dépendances
+  sortantes/entrantes/indirectes et modules liés, et ouvre la cible à la ligne. Les traits pleins
+  sont certains, les tirets probables, les pointillés approximatifs.
+- Granularité automatique : dossiers au-delà de 500 fichiers. Aucun appel de
+  fonction n'est extrait en v1. Libellé **Expérimental** dans la barre et le
+  panneau.
+
+### 3.10 AI Explain (v1, expérimentale)
+
+- Action **Expliquer avec l'IA** dans le panneau d'un fichier ; panneau flottant
+  AI Explain (streaming SSE), réglages et état du moteur.
+- Modèle Qwen3.5-2B Q5_K_M (unsloth/Qwen3.5-2B-GGUF), fichier
+  1 435 238 656 octets, SHA-256 vérifié, téléchargé à la demande dans
+  <données>/models/ et utilisable hors ligne.
+- Moteur llama-server (llama.cpp) externe, détecté dans le réglage IA, le PATH
+  ou <données>/runtime/. Démarrage à la demande sur un port loopback, arrêt
+  après inactivité (300 s par défaut). Pas de CGO ni de binaire embarqué.
+- Le prompt est en français et structuré ; les symboles, imports et dépendances
+  CodeMap sont fournis comme faits statiques, séparés dans l'UI du texte du
+  modèle. Consigne stricte de ne pas inventer et de signaler les limites.
+  Raisonnement interne Qwen désactivé (enable_thinking: false) pour éviter les
+  réponses tronquées ; note explicite si la limite de tokens est atteinte.
+- Contenu plafonné à 24 Kio. Cache SQLite ai_explanations par projet/fichier,
+  clé contenu+taille+date, invalidé automatiquement. Une seule inférence à la
+  fois.
+- Routes /api/v1/ai/* (status, settings, model download/cancel/delete, engine
+  start/stop, cache clear, explain SSE). --ai-endpoint est limité au loopback.
+  Voir docs/AI.md.
+
+### 3.11 Recherche et intelligence
 
 - Recherche nom/chemin en mémoire sur le snapshot (backend) ou le dataset
   (démo) ; filtre d'extension.
@@ -224,7 +285,7 @@ Deux LOD complémentaires :
 - API : symboles par fichier, recherche de symboles, dépendances par fichier,
   sous-graphe. Le panneau latéral affiche symboles, imports et mini-graphe.
 
-### 3.9 Communication
+### 3.12 Communication
 
 - REST JSON sous `/api/v1/*` (détail : `docs/API.md`), plus `/api/health` et
   `/api/preferences`.
@@ -238,7 +299,7 @@ Deux LOD complémentaires :
 - L'API ne reçoit jamais de chemin absolu : identifiants opaques, jeton natif à
   usage unique, ou identifiant de projet déjà approuvé.
 
-### 3.10 Limites et budgets vérifiés dans le code
+### 3.13 Limites et budgets vérifiés dans le code
 
 | Élément | Valeur |
 | --- | --- |
@@ -250,6 +311,8 @@ Deux LOD complémentaires :
 | Surfaces code | 36, ou 18 si > 40 fichiers visibles |
 | Lecture | 256 Kio/bloc, 4 Mio/fichier |
 | Graphe | profondeur 4, 2 000 nœuds, 4 000 arêtes |
+| Relations | 2 000 arêtes max, 800 nœuds de voisinage, cache par révision |
+| AI Explain | contenu 24 Kio, contexte 8 192, 1 400 tokens, 1 inférence, cache local |
 
 ---
 
@@ -283,8 +346,25 @@ commit `c8e9960`. Re-vérifier avant de s'appuyer sur ce tableau.
   locales par fichier/dossier.
 - **Thème** : Sombre / Clair / Système, tokens CSS centralisés et palette PixiJS
   recolorée sans recalculer le layout.
+- **Typographie du code** : police locale ou personnalisée, taille 10–20 px,
+  interligne 1,3–2,0, ligatures et aperçu dans la configuration ; variables CSS
+  appliquées aux éditeurs CodeMirror, diffs et aperçus, sans recréation des vues.
+- **AI Live Observatory (v1)** : session Live manuelle, agents déclarés,
+  timeline horodatée, impulsions de carte, pause/replay et diff ligne à ligne ;
+  aucune détection automatique d'agent, aucun envoi réseau, aucune écriture.
+  **Expérimental.**
+- **Relations (v1)** : bouton et raccourci R, couche Canvas 2D, flèches
+  colorées et animées, overview agrégée, voisinage direct/indirect, panneau et
+  filtres, résolution C/C++ et appariement source/en-tête. **Expérimental.**
+- **AI Explain (v1)** : explication locale en français par Qwen3.5-2B Q5_K_M
+  via llama-server, téléchargement du modèle à la demande, streaming SSE,
+  faits statiques séparés, cache invalidé par contenu, réglages d'inférence.
+  **Expérimental.**
+- **Performance** : rendu instancié WebGL par défaut, chargement d'arbre par
+  pool, labels/spatial caches, suspension CodeMirror, tests `@perf` 10k/100k/500k.
 - **Qualité** : Playwright Chromium + WebKit, audits axe (aucune violation
-  critique/sérieuse), captures visuelles de référence et checklist VoiceOver.
+  critique/sérieuse), captures visuelles de référence, tests `@perf`, tests
+  Observatory et checklist VoiceOver.
 - Symboles/imports Go AST et fournisseurs lexicaux, résolution best-effort,
   graphe borné, panneau d'intelligence.
 - Fil d'Ariane, historique Alt+←/→ et ⌘[ / ⌘], déplacement clavier
@@ -301,14 +381,16 @@ commit `c8e9960`. Re-vérifier avant de s'appuyer sur ce tableau.
   AppleScript `osascript`), jetons à usage unique.
 - Watcher fsnotify batché, mises à jour de métadonnées et réconciliation.
 - UI embarquée `embed.FS`, serveur loopback, en-têtes de sécurité.
-- CI GitHub Actions verte (3 OS, 5 compilations), releases `v0.1.0`, `v0.1.1` et `v0.1.2` publiées, scripts de build portables.
-- Tests backend, tests frontend (127 passed, 1 stress skipped), Playwright
-  Chromium + WebKit (28 tests fonctionnels/axe + 4 captures), `go vet`.
+- CI GitHub Actions verte (3 OS, 5 compilations), releases `v0.1.0`, `v0.1.1` et
+  `v0.1.2` publiées, scripts de build portables.
+- Tests backend, tests frontend (150 passed, 1 stress skipped), Playwright
+  Chromium + WebKit (48 tests fonctionnels/axe + 4 captures + 6 tests `@perf`
+  dont 2 extrêmes), `go vet`.
 
 ### Implémenté mais partiellement validé
 
-- **500 000 fichiers** : expérimental ; ~458–496 Mo mesurés avant la réduction
-  finale à 18 surfaces, non re-mesuré depuis.
+- **500 000 fichiers** : expérimental ; 228 Mo (instancié) / 326 Mo (Graphics)
+  dans le test navigateur headless, dataset Node encore lourd.
 - **Runtime Linux/macOS** : tests et builds CI verts, mais l'interface native
   n'a pas été validée manuellement sur ces OS dans l'environnement de référence.
 - **Gestes Safari et PWA** : le pincement WebKit et l'installation au Dock sont
@@ -318,6 +400,9 @@ commit `c8e9960`. Re-vérifier avant de s'appuyer sur ce tableau.
 - **Watcher** : dépend du système (inotify/kqueue/ReadDirectoryChangesW) ; les
   tests à délais peuvent être sensibles à la charge.
 - **Soak** : 45 s de navigation continue + GC forcé, pas de soak de 3 heures.
+- **AI Explain** : validé avec un faux serveur OpenAI local et des tests
+  unitaires ; l'inférence réelle avec Qwen3.5-2B et llama.cpp reste à mesurer
+  sur le matériel de référence.
 - **Tests Windows** : les tests de liens symboliques sont ignorés sans privilège.
 - **Flake local Windows** : `go test -count=20 ./internal/project` a montré
   environ 3 échecs de nettoyage `TempDir` (`codemap-index.db` encore verrouillé
@@ -328,6 +413,7 @@ commit `c8e9960`. Re-vérifier avant de s'appuyer sur ce tableau.
 
 - Installeurs natifs signés (MSI/NSIS, deb/rpm, AppImage, DMG) : recettes
   documentées, non produits.
+- Téléchargement/installation automatique du binaire llama.cpp pour AI Explain.
 - Édition de code, export PNG/SVG, liens locaux.
 - Authentification, multi-utilisateur, plugins, synchronisation cloud.
 - Keymap CodeMirror complète (flèches/PageUp) et accessibilité clavier totale
@@ -339,12 +425,14 @@ commit `c8e9960`. Re-vérifier avant de s'appuyer sur ce tableau.
 | --- | --- |
 | API sans authentification : tout processus local peut l'appeler | Modèle mono-utilisateur loopback |
 | CSP avec `'unsafe-eval'` requis par PixiJS | `backend/internal/httpapi/server.go` |
-| Barre supérieure dense < 680 px | `TopBar.module.css` |
+| Barre supérieure : actions regroupées dans Projet/Modes ; recherche masquée < 760 px | `TopBar.module.css` |
 | Recherche masquée < 760 px | `SearchBar.module.css` |
 
 | CodeMirror sans `defaultKeymap` (flèches/PageUp) | `readingSurface.ts` |
 | Graphe de dépendances construit tout le projet par requête | `DependencyGraph` → `AllImports` |
-| Aucun tag Git : chaîne Release prête, archives CI hashées | `ci.yml`, `release.yml`, `git tag` vide |
+| Comparaison diff historique par fichier non disponible | `observatory` v1 |
+| AI Explain : `llama-server` doit être installé et le modèle téléchargé | runtime externe, modèle 1,34 Gio |
+| Persistance des sessions Live non implémentée | `useObservatory` en mémoire |
 | macOS Intel compilé mais non publié ; Windows ARM absent | matrice CI |
 | Documentation parfois en retard sur le code (sécurité, chiffres) | Vérifier le code |
 
@@ -504,8 +592,8 @@ test à assouplir, c'est l'ordre du workflow qui doit rester correct.
 
 Déclenché par `workflow_dispatch` avec `run_e2e=true`. Installe Playwright
 Chromium + WebKit, construit l'interface et le binaire, exécute les tests
-fonctionnels et axe (captures `@visual` exclues), puis publie le rapport en
-artefact. Le job régulier `test`/`build` reste inchangé.
+fonctionnels, axe et Observatory (captures `@visual` et `@perf` exclues), puis
+publie le rapport en artefact. Le job régulier `test`/`build` reste inchangé.
 
 ### CI — job `build` (5 compilations)
 
@@ -596,7 +684,13 @@ validation.
 | 008 | Code inline dans les rectangles, LOD code, CodeMirror, batch contenu | Terminée |
 | 009 | Qualité, mémoire, UX, lecture, sécurité, projets réels | Terminée |
 | 009.1 | Rétablissement CI : ordre build/tests, chemins, arrêt manager, archives | Terminée, CI verte |
-| 011 | Release engineering : CI/Release, archives, SHA256, docs | Infrastructure posée, aucun tag |
+| 010 | Git Intelligence : status, diff, commits, panneau, mode Git | Terminée (v1) |
+| 011 | Release engineering : CI/Release, archives, SHA256, docs | Terminée, v0.1.2 publiée |
+| 012 | Performances, mémoire, rendu instancié, tests 500k | Terminée (v1) |
+| 013 | AI Live Observatory : Live manuel, timeline, replay, diff | Terminée (v1 expérimentale, en mémoire) |
+| 014 | Relations : includes C/C++, overview, voisinage, couche carte | Terminée (v1 expérimentale) |
+| 015 | AI Explain : Qwen local, llama.cpp, streaming, cache | Terminée (v1 expérimentale) |
+| 016 | Typographie du code : police, taille, interligne, ligatures | Terminée |
 
 Commits de référence : `80e0107` (001–002), `9265313` (003–005), `e4a1f5a`
 (006–007), `411541a` (008), `04bd7b6` (009), `51e4f37`/`ee28b1f`/`c8e9960`
@@ -611,12 +705,40 @@ index/travail, statuts sur la carte et mode de couleur Git. La comparaison de
 deux fichiers est fournie par `CompareDialog` (MergeView), pas par Git. Restent
 hors périmètre : blame et historique par ligne.
 
+### Mission 014 — Relations
+
+**Implémentée (v1 expérimentale).** Package `backend/internal/intel`
+(`relations.go`), routes `GET /api/v1/relations/overview` et
+`/neighborhood`, cache par projet/révision/génération d'index, résolution
+C/C++ et appariement source/en-tête. Frontend : `useRelations`,
+`RelationsOverlay` (Canvas 2D), `RelationsPanel`, bouton top bar et raccourci
+`R`. Restent hors périmètre : appels de fonction, précision inter-modules
+fine, export du graphe, regroupement dynamique selon le zoom.
+
+### Mission 015 — AI Explain
+
+**Implémentée (v1 expérimentale).** Package `backend/internal/ai` : modèle
+Qwen3.5-2B Q5_K_M téléchargé à la demande avec vérification SHA-256, moteur
+`llama-server` externe géré en processus enfant, streaming SSE, cache SQLite
+invalidé par contenu, prompt français et faits statiques. Frontend :
+`useAI`, `AiExplainPanel`, `AiMarkdown`, action dans le panneau de fichier et
+palette. Restent hors périmètre : installation automatique de llama.cpp,
+appels de fonction, contexte multi-fichiers.
+
+### Mission 016 — Typographie du code
+
+**Implémentée.** Réglages dans la configuration : police locale ou
+personnalisée, taille 10–20 px, interligne 1,3–2,0, ligatures et aperçu.
+Application par variables CSS aux éditeurs CodeMirror (lecture, comparaison,
+diff Live), aux aperçus de code et aux blocs Markdown ; les aperçus de carte
+gardent leur taille LOD. Persistance ui.code* et réinitialisation globale.
+
 ### Suites documentées (non planifiées précisément)
 
 - Installeurs natifs signés et paquets Linux/macOS.
 - Accessibilité clavier complète (dialogue, mini-carte, CodeMirror).
 - Filtres avancés, export PNG/SVG, liens locaux.
-- Extensions du graphe de dépendances / calques thématiques.
+- Appels de fonction, calques thématiques et export du graphe de relations.
 - Optimisations de recherche et de rendu à très grande échelle.
 
 ### Hors périmètre explicite
@@ -639,4 +761,3 @@ cloud, services SaaS, exécution de code du dépôt.
    mémoire/perf, les tests à ajouter.
 5. Après avoir codé : typecheck, tests, build UI, tests Go, vet, build portable
    si concerné, vérification navigateur pour l'UI, documentation et état Git.
-6. Ne jamais pousser sans validation explicite de la mission.

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/codemap-dev/codemap/backend/internal/ai"
 	"github.com/codemap-dev/codemap/backend/internal/gitinfo"
 	"github.com/codemap-dev/codemap/backend/internal/localnet"
 	"github.com/codemap-dev/codemap/backend/internal/project"
@@ -34,6 +35,7 @@ type Options struct {
 	Store     *store.Store
 	Hub       *realtime.Hub
 	Projects  *project.Manager
+	AI        *ai.Manager
 	Version   string
 	Commit    string
 	BuildDate string
@@ -45,6 +47,7 @@ type Server struct {
 	store     *store.Store
 	hub       *realtime.Hub
 	projects  *project.Manager
+	ai        *ai.Manager
 	version   string
 	commit    string
 	buildDate string
@@ -62,6 +65,7 @@ func New(options Options) *Server {
 		store:     options.Store,
 		hub:       options.Hub,
 		projects:  options.Projects,
+		ai:        options.AI,
 		version:   options.Version,
 		commit:    options.Commit,
 		buildDate: options.BuildDate,
@@ -92,6 +96,18 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/files/{id}/reveal", s.handleRevealFile)
 	mux.HandleFunc("GET /api/v1/symbols", s.handleSymbolSearch)
 	mux.HandleFunc("GET /api/v1/graph/dependencies", s.handleDependencyGraph)
+	mux.HandleFunc("GET /api/v1/relations/overview", s.handleRelationsOverview)
+	mux.HandleFunc("GET /api/v1/relations/neighborhood", s.handleRelationsNeighborhood)
+	mux.HandleFunc("GET /api/v1/ai/status", s.handleAIStatus)
+	mux.HandleFunc("GET /api/v1/ai/settings", s.handleAISettingsGet)
+	mux.HandleFunc("PUT /api/v1/ai/settings", s.handleAISettingsPut)
+	mux.HandleFunc("POST /api/v1/ai/model/download", s.handleAIDownloadModel)
+	mux.HandleFunc("POST /api/v1/ai/model/cancel", s.handleAICancelDownload)
+	mux.HandleFunc("POST /api/v1/ai/model/delete", s.handleAIDeleteModel)
+	mux.HandleFunc("POST /api/v1/ai/engine/start", s.handleAIStartEngine)
+	mux.HandleFunc("POST /api/v1/ai/engine/stop", s.handleAIStopEngine)
+	mux.HandleFunc("POST /api/v1/ai/cache/clear", s.handleAIClearCache)
+	mux.HandleFunc("POST /api/v1/ai/explain", s.handleAIExplain)
 	mux.HandleFunc("GET /api/v1/index/status", s.handleIndexStatus)
 	mux.HandleFunc("POST /api/v1/index/rebuild", s.handleIndexRebuild)
 	mux.HandleFunc("POST /api/v1/refresh", s.handleRefresh)
@@ -132,7 +148,8 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"search":    s.projects.SearchStatus(),
 		"capabilities": []string{
 			"preferences", "projects", "tree", "file-content", "file-search",
-			"content-search", "symbols", "dependencies", "index-status",
+			"content-search", "symbols", "dependencies", "relations", "index-status",
+			"ai-status", "ai-model-download", "ai-explain",
 			"git-status", "git-diff", "git-commits",
 			"websocket", "filesystem-events", "embedded-ui",
 		},

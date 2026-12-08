@@ -101,16 +101,17 @@ export function SearchBar(props: SearchBarProps): ReactNode {
           <option value="name">Noms</option>
           <option value="content">Contenu</option>
         </select>
-        <button
-          type="button"
-          className={styles.regex + (search.regex ? " " + styles.regexActive : "")}
-          aria-pressed={search.scope === "content" && search.regex}
-          title="Expression régulière (contenu)"
-          disabled={search.scope !== "content"}
-          onClick={() => search.setRegex(!search.regex)}
-        >
-          .*
-        </button>
+        {search.scope === "content" ? (
+          <button
+            type="button"
+            className={styles.regex + (search.regex ? " " + styles.regexActive : "")}
+            aria-pressed={search.regex}
+            title="Expression régulière"
+            onClick={() => search.setRegex(!search.regex)}
+          >
+            .*
+          </button>
+        ) : null}
         <select
           className={styles.ext}
           value={search.extension}
