@@ -1,4 +1,5 @@
 import { Container, Text, TextStyle } from "pixi.js";
+import type { Camera } from "../camera/Camera";
 import type { LabelFont } from "./labelMetrics";
 
 export interface LabelStyle {
@@ -12,12 +13,19 @@ export interface LabelStyle {
 
 const FONT_FAMILY = '"Segoe UI", "Inter", system-ui, sans-serif';
 
+interface LabelEntry {
+  readonly text: Text;
+  worldX: number;
+  worldY: number;
+}
+
 /**
- * Reuses Pixi Text instances across frames. Labels live in screen space, so
- * their textures never need to be regenerated when the camera moves.
+ * Reuses Pixi Text instances across frames. Each label stores a world anchor
+ * and is reprojected to screen space every frame: pan and zoom keep labels
+ * glued to their element without regenerating any glyph texture.
  */
 export class LabelPool {
-  private readonly entries: Text[] = [];
+  private readonly entries: LabelEntry[] = [];
   private readonly style: TextStyle;
   private readonly resolution: number;
   private readonly strokeWidth: number;
@@ -52,30 +60,44 @@ export class LabelPool {
     this.used = 0;
   }
 
-  place(value: string, x: number, y: number): void {
+  place(value: string, worldX: number, worldY: number): void {
     if (!value) return;
-    let text = this.entries[this.used];
-    if (!text) {
-      text = new Text({ text: value, style: this.style, resolution: this.resolution });
+    let entry = this.entries[this.used];
+    if (!entry) {
+      const text = new Text({ text: value, style: this.style, resolution: this.resolution });
+      entry = { text, worldX, worldY };
       this.container.addChild(text);
-      this.entries.push(text);
-    } else if (text.text !== value) {
-      text.text = value;
+      this.entries.push(entry);
+    } else {
+      if (entry.text.text !== value) entry.text.text = value;
+      entry.worldX = worldX;
+      entry.worldY = worldY;
     }
-    text.position.set(Math.round(x), Math.round(y));
-    text.visible = true;
+    entry.text.visible = true;
     this.used += 1;
+  }
+
+  /** Projects the used labels into screen space (cheap, no allocation). */
+  reproject(camera: Camera): void {
+    for (let index = 0; index < this.used; index += 1) {
+      const entry = this.entries[index];
+      if (!entry) continue;
+      entry.text.position.set(
+        Math.round((entry.worldX - camera.x) * camera.zoom + camera.width / 2),
+        Math.round((entry.worldY - camera.y) * camera.zoom + camera.height / 2),
+      );
+    }
   }
 
   end(): void {
     for (let index = this.used; index < this.entries.length; index += 1) {
-      const text = this.entries[index];
-      if (text) text.visible = false;
+      const entry = this.entries[index];
+      if (entry) entry.text.visible = false;
     }
   }
 
   destroy(): void {
-    for (const text of this.entries) text.destroy({ texture: true });
+    for (const entry of this.entries) entry.text.destroy({ texture: true });
     this.entries.length = 0;
     this.used = 0;
     this.style.destroy();

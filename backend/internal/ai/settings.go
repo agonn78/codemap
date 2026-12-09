@@ -73,7 +73,47 @@ func sanitizeSettings(value Settings) Settings {
 	if len(result.RuntimePath) > 512 {
 		result.RuntimePath = result.RuntimePath[:512]
 	}
+	result.ModelID = normalizeModelID(value.ModelID)
+	result.Backend = normalizeBackend(value.Backend)
+	result.GPULayers = clampInt(value.GPULayers, -1, 999)
+	if value.BatchSize == 0 {
+		result.BatchSize = DefaultBatchSize
+	} else {
+		result.BatchSize = clampInt(value.BatchSize, 64, 4096)
+	}
+	if value.UBatchSize == 0 {
+		result.UBatchSize = DefaultUBatchSize
+	} else {
+		result.UBatchSize = clampInt(value.UBatchSize, 32, 2048)
+	}
+	result.Mmap = value.Mmap
+	result.FlashAttention = value.FlashAttention
 	return result
+}
+
+// UnmarshalJSON overlays persisted or submitted values on top of the defaults.
+// This keeps old ai.settings rows (written before the model/backend fields
+// existed) valid and preserves the true default of booleans such as mmap.
+func (s *Settings) UnmarshalJSON(data []byte) error {
+	type settingsAlias Settings
+	base := settingsAlias(DefaultSettings())
+	raw := struct {
+		*settingsAlias
+		Mmap      *bool `json:"mmap"`
+		GPULayers *int  `json:"gpuLayers"`
+	}{settingsAlias: &base}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	result := Settings(base)
+	if raw.Mmap != nil {
+		result.Mmap = *raw.Mmap
+	}
+	if raw.GPULayers != nil {
+		result.GPULayers = *raw.GPULayers
+	}
+	*s = result
+	return nil
 }
 
 func clampFloat(value, min, max float64) float64 {

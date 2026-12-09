@@ -39,7 +39,11 @@ export function MapLegend(props: MapLegendProps): ReactNode {
     props.mode === "git" && (!props.gitStatuses || props.gitStatuses.size === 0);
 
   return (
-    <section className={styles.legend} aria-label="Légende des couleurs de la carte">
+    <section
+      className={styles.legend}
+      data-codemap-blur="true"
+      aria-label="Légende des couleurs de la carte"
+    >
       <div className={styles.modes} role="group" aria-label="Mode de couleur de la carte">
         {MAP_COLOR_MODES.filter((mode) => mode !== "git" || props.allowGit !== false).map((mode) => {
           const active = mode === props.mode;

@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { MapSnapshot } from "../types";
+import { MapSnapshotStore, useMapSnapshot } from "../canvas/engine/snapshotStore";
 import { MAX_ZOOM_SPEED, MIN_ZOOM_SPEED } from "../canvas/camera/zoomSpeed";
 import { MAX_PAN_SPEED, MIN_PAN_SPEED } from "../canvas/camera/panSpeed";
 import { CloseIcon, MinusIcon, PlusIcon, SlidersIcon, TargetIcon } from "./icons";
@@ -7,7 +7,7 @@ import type { ScrollMode } from "../canvas/camera/scrollMode";
 import styles from "./ZoomHud.module.css";
 
 export interface ZoomHudProps {
-  readonly snapshot: MapSnapshot | null;
+  readonly snapshotStore: MapSnapshotStore;
   readonly onZoomIn: () => void;
   readonly onZoomOut: () => void;
   readonly onRecenter: () => void;
@@ -21,14 +21,15 @@ export interface ZoomHudProps {
 }
 
 export function ZoomHud(props: ZoomHudProps): ReactNode {
-  const zoom = props.snapshot?.camera.zoom ?? 1;
+  const snapshot = useMapSnapshot(props.snapshotStore);
+  const zoom = snapshot?.camera.zoom ?? 1;
   const percent = Math.max(1, Math.round(zoom * 100));
-  const lod = props.snapshot?.lodLabel ?? "—";
+  const lod = snapshot?.lodLabel ?? "—";
   const speedPercent = Math.round(props.zoomSpeed * 100);
   const panPercent = Math.round(props.panSpeed * 100);
 
   return (
-    <div className={styles.hud}>
+    <div className={styles.hud} data-codemap-blur="true">
       <div className={styles.controls}>
         <button type="button" onClick={props.onZoomOut} title="Zoom arrière (−)" aria-label="Zoom arrière">
           <MinusIcon size={14} />

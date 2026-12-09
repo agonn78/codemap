@@ -21,6 +21,22 @@ export interface AIModelStatus {
   readonly size: number;
   readonly expectedSize: number;
   readonly download: AIDownloadStatus;
+  readonly selected: boolean;
+  readonly curated: boolean;
+  readonly quantization?: string;
+}
+
+export type AIBackend = "auto" | "cpu" | "cuda" | "vulkan" | "metal";
+
+export type AIBackendSource = "configured" | "bundled" | "path" | string;
+
+export interface AIMetrics {
+  readonly generatedTokens: number;
+  readonly tokensPerSecond: number;
+  readonly firstTokenMs: number;
+  readonly ramBytes: number;
+  readonly vramBytes: number;
+  readonly lastRunAt?: string;
 }
 
 export interface AIEngineStatus {
@@ -34,6 +50,35 @@ export interface AIEngineStatus {
   readonly lastUsedAt?: string;
   readonly logTail?: string;
   readonly idleUnloadSeconds: number;
+  readonly backend: string;
+  readonly backendSource: AIBackendSource;
+  readonly bundled: boolean;
+  readonly runtimeVersion?: string;
+  readonly metrics: AIMetrics;
+}
+
+export interface AIGpuInfo {
+  readonly vendor: string;
+  readonly name: string;
+  readonly backend: string;
+  readonly memoryBytes: number;
+  /** Compatibility alias returned by some hardware probes. */
+  readonly vramBytes?: number;
+}
+
+export interface AIHardware {
+  readonly os: string;
+  readonly arch: string;
+  readonly cpuModel: string;
+  readonly physicalCores: number;
+  readonly logicalCores: number;
+  readonly memoryBytes: number;
+  /** Compatibility alias returned by some hardware probes. */
+  readonly ramBytes?: number;
+  readonly avx2: boolean;
+  readonly avx512: boolean;
+  readonly gpus: readonly AIGpuInfo[];
+  readonly recommendedBackend: string;
 }
 
 export interface AISettings {
@@ -44,6 +89,13 @@ export interface AISettings {
   readonly threads: number;
   readonly idleUnloadSeconds: number;
   readonly runtimePath: string;
+  readonly modelId: string;
+  readonly backend: AIBackend;
+  readonly gpuLayers: number;
+  readonly batchSize: number;
+  readonly ubatchSize: number;
+  readonly mmap: boolean;
+  readonly flashAttention: boolean;
 }
 
 export interface AIStatus {
@@ -53,6 +105,8 @@ export interface AIStatus {
   readonly settings: AISettings;
   readonly cache: { readonly entries: number };
   readonly promptVersion: string;
+  readonly hardware: AIHardware;
+  readonly models: readonly AIModelStatus[];
 }
 
 export interface AIFacts {

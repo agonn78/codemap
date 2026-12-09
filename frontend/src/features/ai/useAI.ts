@@ -3,10 +3,12 @@ import type { AIDone, AIMeta, AISettings, AIStatus } from "../../types";
 import {
   cancelAIModelDownload,
   clearAICache,
-  deleteAIModel,
-  downloadAIModel,
+  deleteAIModelById,
+  downloadAIModelById,
   fetchAIStatus,
+  refreshAIHardware,
   saveAISettings,
+  selectAIModel,
   startAIEngine,
   stopAIEngine,
   streamAIExplanation,
@@ -28,13 +30,20 @@ export interface AIController {
   readonly done: AIDone | null;
   readonly streaming: boolean;
   readonly saving: boolean;
+  readonly modelBusy: boolean;
+  readonly engineBusy: boolean;
+  readonly hardwareBusy: boolean;
   readonly isReady: boolean;
   readonly explain: (force?: boolean) => Promise<void>;
   readonly cancel: () => void;
   readonly refreshStatus: () => Promise<void>;
   readonly downloadModel: () => Promise<void>;
+  readonly downloadModelById: (id?: string) => Promise<void>;
   readonly cancelDownload: () => Promise<void>;
   readonly deleteModel: () => Promise<void>;
+  readonly deleteModelById: (id?: string) => Promise<void>;
+  readonly selectModel: (id: string) => Promise<void>;
+  readonly refreshHardware: () => Promise<void>;
   readonly startEngine: () => Promise<void>;
   readonly stopEngine: () => Promise<void>;
   readonly saveSettings: (settings: AISettings) => Promise<void>;
@@ -60,6 +69,9 @@ export function useAI(options: UseAIOptions): AIController {
   const [done, setDone] = useState<AIDone | null>(null);
   const [streaming, setStreaming] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [modelBusy, setModelBusy] = useState(false);
+  const [engineBusy, setEngineBusy] = useState(false);
+  const [hardwareBusy, setHardwareBusy] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
   const statusBusyRef = useRef(false);
@@ -167,37 +179,93 @@ export function useAI(options: UseAIOptions): AIController {
     [refreshStatus],
   );
 
-  const downloadModel = useCallback(
-    () => runAction(() => downloadAIModel()),
+  const runModelAction = useCallback(
+    async (action: () => Promise<unknown>) => {
+      setModelBusy(true);
+      try {
+        await runAction(action);
+      } finally {
+        setModelBusy(false);
+      }
+    },
     [runAction],
+  );
+
+  const downloadModelById = useCallback(
+    (id?: string) => runModelAction(() => downloadAIModelById(id)),
+    [runModelAction],
+  );
+  const downloadModel = useCallback(
+    () => downloadModelById(),
+    [downloadModelById],
   );
   const cancelDownload = useCallback(
     () => runAction(() => cancelAIModelDownload()),
     [runAction],
   );
-  const deleteModel = useCallback(
-    () => runAction(() => deleteAIModel()),
-    [runAction],
+  const deleteModelById = useCallback(
+    (id?: string) => runModelAction(() => deleteAIModelById(id)),
+    [runModelAction],
   );
+  const deleteModel = useCallback(
+    () => deleteModelById(),
+    [deleteModelById],
+  );
+
+  const selectModel = useCallback(
+    async (id: string) => {
+      setError(null);
+      setModelBusy(true);
+      try {
+        const next = await selectAIModel(id);
+        setStatus(next.status);
+        await refreshStatus();
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : "Sélection du modèle impossible.");
+      } finally {
+        setModelBusy(false);
+      }
+    },
+    [refreshStatus],
+  );
+
+  const refreshHardware = useCallback(async () => {
+    setError(null);
+    setHardwareBusy(true);
+    try {
+      await refreshAIHardware();
+      await refreshStatus();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Détection du matériel impossible.");
+    } finally {
+      setHardwareBusy(false);
+    }
+  }, [refreshStatus]);
 
   const startEngine = useCallback(async () => {
     setError(null);
+    setEngineBusy(true);
     try {
       const next = await startAIEngine();
       setStatus(next);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Démarrage IA impossible.");
       await refreshStatus();
+    } finally {
+      setEngineBusy(false);
     }
   }, [refreshStatus]);
 
   const stopEngine = useCallback(async () => {
     setError(null);
+    setEngineBusy(true);
     try {
       const next = await stopAIEngine();
       setStatus(next);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Arrêt IA impossible.");
+    } finally {
+      setEngineBusy(false);
     }
   }, []);
 
@@ -225,8 +293,11 @@ export function useAI(options: UseAIOptions): AIController {
 
   return {
     status, statusLoading, statusError, error, meta, text, done, streaming, saving,
+    modelBusy, engineBusy, hardwareBusy,
     isReady: isAIReady(status),
-    explain, cancel, refreshStatus, downloadModel, cancelDownload, deleteModel,
+    explain, cancel, refreshStatus,
+    downloadModel, downloadModelById, cancelDownload,
+    deleteModel, deleteModelById, selectModel, refreshHardware,
     startEngine, stopEngine, saveSettings, clearCache,
   };
 }

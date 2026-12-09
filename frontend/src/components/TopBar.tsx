@@ -8,6 +8,7 @@ import {
   PanelIcon,
   RelationsIcon,
   SlidersIcon,
+  SparklesIcon,
   TargetIcon,
 } from "./icons";
 import { SearchBar } from "./SearchBar";
@@ -25,6 +26,10 @@ export interface TopBarProps {
   readonly showRelations: boolean;
   readonly relationsActive: boolean;
   readonly onToggleRelations: () => void;
+  readonly showAI?: boolean;
+  readonly aiOpen?: boolean;
+  readonly aiStatusLabel?: string;
+  readonly onToggleAI?: () => void;
   readonly busy: boolean;
   readonly search: SearchState;
   readonly onTogglePanel: () => void;
@@ -132,6 +137,22 @@ export function TopBar(props: TopBarProps): ReactNode {
             onSelect={props.onToggleLive}
           />
         </TopBarMenu>
+
+        {props.showAI ? (
+          <button
+            type="button"
+            className={styles.iconAction}
+            onClick={props.onToggleAI}
+            aria-pressed={props.aiOpen}
+            title={
+              "AI Explain" +
+              (props.aiStatusLabel ? " · " + props.aiStatusLabel : "")
+            }
+            aria-label={props.aiOpen ? "Fermer AI Explain" : "Ouvrir AI Explain"}
+          >
+            <SparklesIcon size={15} />
+          </button>
+        ) : null}
 
         <button
           type="button"

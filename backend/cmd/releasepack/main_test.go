@@ -156,6 +156,58 @@ func TestPackageLinuxTarGz(t *testing.T) {
 	}
 }
 
+func TestPackageIncludesBundledAIRuntime(t *testing.T) {
+	o, root := prepare(t)
+	o.goos = "linux"
+	runtimeDir := filepath.Join(root, "ai-runtime")
+	if err := os.MkdirAll(filepath.Join(runtimeDir, "cpu"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(runtimeDir, "cpu", "llama-server"), []byte("engine"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(runtimeDir, "cpu", "libggml.so"), []byte("lib"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	o.runtimeDir = runtimeDir
+	archive, err := packageRelease(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.Open(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	gzipReader, err := gzip.NewReader(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gzipReader.Close()
+	tarReader := tar.NewReader(gzipReader)
+	seen := make(map[string]*tar.Header)
+	for {
+		header, err := tarReader.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen[header.Name] = header
+	}
+	engine := seen["codemap-linux-amd64/runtime/cpu/llama-server"]
+	if engine == nil {
+		t.Fatal("missing bundled llama-server")
+	}
+	if engine.Mode&0o111 == 0 {
+		t.Fatalf("bundled runtime is not executable: %o", engine.Mode)
+	}
+	if seen["codemap-linux-amd64/runtime/cpu/libggml.so"] == nil {
+		t.Fatal("missing bundled shared library")
+	}
+}
+
 func TestRejectsUnknownTargetAndBadVersion(t *testing.T) {
 	o, _ := prepare(t)
 	o.goos = "plan9"

@@ -7,13 +7,13 @@
   align-items: center;
   gap: 6px;
   max-width: calc(100% - 320px);
-  height: 27px;
-  padding: 0 6px 0 3px;
+  height: 29px;
+  padding: 0 7px 0 4px;
   background: var(--bar-translucent);
   border: 1px solid var(--border);
-  border-radius: 5px;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
-  backdrop-filter: blur(8px);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-1), var(--shadow-inset);
+  backdrop-filter: blur(10px);
 }
 
 .history {
@@ -27,13 +27,13 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 21px;
+  width: 23px;
+  height: 22px;
   padding: 0;
   color: var(--muted);
   background: transparent;
   border: 0;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   font-family: var(--mono);
   font-size: 14px;
   line-height: 1;

@@ -46,17 +46,35 @@ type Manager struct {
 	downloadCancel context.CancelFunc
 	downloadDone   chan struct{}
 
-	engineMu        sync.Mutex
-	engineState     string
-	enginePath      string
-	engineEndpoint  string
-	engineLastError string
-	engineLastUsed  time.Time
-	engineCmd       *exec.Cmd
-	engineDone      chan struct{}
-	engineLog       *logRing
-	engineCancel    context.CancelFunc
-	stopping        bool
+	engineMu            sync.Mutex
+	engineState         string
+	enginePath          string
+	engineEndpoint      string
+	engineLastError     string
+	engineLastUsed      time.Time
+	engineCmd           *exec.Cmd
+	engineDone          chan struct{}
+	engineLog           *logRing
+	engineCancel        context.CancelFunc
+	engineVersion       string
+	engineActiveBackend string
+	engineAPIKey        string
+	stopping            bool
+
+	hardwareMu  sync.Mutex
+	hardware    HardwareInfo
+	hardwareAt  time.Time
+	hardwareSet bool
+
+	metricsMu sync.Mutex
+	metrics   EngineMetrics
+
+	sampleMu      sync.Mutex
+	samplePid     int
+	sampleBackend string
+	sampleRAM     int64
+	sampleVRAM    int64
+	sampleAt      time.Time
 
 	inferMu sync.Mutex
 }
@@ -127,7 +145,14 @@ func (m *Manager) UpdateSettings(ctx context.Context, settings Settings) (Settin
 	m.settingsMu.Unlock()
 	if previous.ContextSize != cleaned.ContextSize ||
 		previous.Threads != cleaned.Threads ||
-		previous.RuntimePath != cleaned.RuntimePath {
+		previous.RuntimePath != cleaned.RuntimePath ||
+		previous.ModelID != cleaned.ModelID ||
+		previous.Backend != cleaned.Backend ||
+		previous.GPULayers != cleaned.GPULayers ||
+		previous.BatchSize != cleaned.BatchSize ||
+		previous.UBatchSize != cleaned.UBatchSize ||
+		previous.Mmap != cleaned.Mmap ||
+		previous.FlashAttention != cleaned.FlashAttention {
 		m.StopEngine()
 	}
 	return cleaned, nil
@@ -135,10 +160,13 @@ func (m *Manager) UpdateSettings(ctx context.Context, settings Settings) (Settin
 
 func (m *Manager) Status(ctx context.Context) Status {
 	settings := m.currentSettings()
+	models := m.Models()
 	status := Status{
 		Experimental:  true,
 		Engine:        m.engineStatus(),
-		Model:         m.modelStatus(),
+		Model:         selectModelStatus(models, m.selectedModelID()),
+		Models:        models,
+		Hardware:      m.HardwareStatus(ctx),
 		Settings:      settings,
 		PromptVersion: PromptVersion,
 	}

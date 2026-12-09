@@ -30,6 +30,12 @@ import {
 
 export interface RendererUpdateResult {
   readonly chunksVisible: number;
+  /** Screen-space folder/grid pass, in milliseconds. */
+  readonly screenMs: number;
+  /** Label collision and placement pass, in milliseconds. */
+  readonly labelsMs: number;
+  /** Selection, hover and pulse overlay pass, in milliseconds. */
+  readonly overlayMs: number;
 }
 
 interface FilePulse {
@@ -65,7 +71,15 @@ interface RenderChunk {
 }
 
 const CHUNK_SIZE = 1500;
-const TEXT_RESOLUTION = 2;
+// Text textures only need the display density; 2x on a 1x screen doubles the
+// texture memory and fill cost for no visible benefit.
+const TEXT_RESOLUTION =
+  typeof window === "undefined" ? 2 : Math.min(2, Math.max(1, window.devicePixelRatio || 1));
+// Screen-space labels are translated with the camera during a pan. Their
+// collision/content pass only runs once the map settles, and at most 5 Hz
+// while zooming: text rasterisation is the expensive part of navigation.
+const LABEL_SETTLE_MS = 180;
+const LABEL_ZOOM_MS = 200;
 
 export class MapRenderer {
   private readonly world = new Container();
@@ -112,7 +126,7 @@ export class MapRenderer {
   private readonly labelFitCache = new Map<string, Map<string, Map<number, string>>>();
   private labelFitCount = 0;
   private screenRevision = 0;
-  private readonly screenState: ScreenState = {
+  private readonly labelState: LabelState = {
     x: Number.NaN,
     y: Number.NaN,
     zoom: Number.NaN,
@@ -122,13 +136,16 @@ export class MapRenderer {
     folderDepth: 0,
     folders: 0,
     revision: -1,
-  };
-  private readonly labelState: LabelState = {
-    ...this.screenState,
     files: 0,
   };
   private lastCamera: Camera | null = null;
   private lastProfile: LodProfile | null = null;
+  private lastLabelRefreshAt = 0;
+  private lastCameraMoveAt = 0;
+  private prevCameraX = Number.NaN;
+  private prevCameraY = Number.NaN;
+  private prevCameraZoom = Number.NaN;
+  private outlineState: { zoom: number; level: string; revision: number } | null = null;
   private lastVisibleFolders: readonly FolderBox[] = [];
   private lastVisibleFiles: readonly FileBox[] = [];
 
@@ -137,6 +154,9 @@ export class MapRenderer {
     this.theme = readDocumentTheme();
     this.palette = canvasPalette(this.theme);
     this.grid.setPalette(this.palette);
+    // Grid, folder fills, files and folder outlines all live in world space so
+    // a pan only changes the world container transform.
+    this.world.addChild(this.grid.graphics);
     this.world.addChild(this.folderLayer);
     if (instanced) {
       this.instancedFiles = new InstancedFiles();
@@ -145,32 +165,27 @@ export class MapRenderer {
       this.instancedFiles = null;
       this.world.addChild(this.fileLayer);
     }
-    this.app.stage.addChild(
-      this.grid.graphics,
-      this.world,
-      this.folderScreen,
-      this.labelLayer,
-      this.overlay,
-    );
+    this.world.addChild(this.folderScreen);
+    this.app.stage.addChild(this.world, this.labelLayer, this.overlay);
 
     this.folderLabels = new LabelPool(
       this.labelLayer,
-      { font: "folder", fontSize: 12, fill: this.palette.labelPrimary, fontWeight: "600", stroke: { color: this.palette.labelStroke, width: 3 } },
+      { font: "folder", fontSize: 13, fill: this.palette.labelPrimary, fontWeight: "600", stroke: { color: this.palette.labelStroke, width: 3 } },
       TEXT_RESOLUTION,
     );
     this.folderMeta = new LabelPool(
       this.labelLayer,
-      { font: "meta", fontSize: 10, fill: this.palette.labelSecondary, fontWeight: "400", stroke: { color: this.palette.labelStroke, width: 3 } },
+      { font: "meta", fontSize: 10.5, fill: this.palette.labelSecondary, fontWeight: "400", stroke: { color: this.palette.labelStroke, width: 3 } },
       TEXT_RESOLUTION,
     );
     this.fileLabels = new LabelPool(
       this.labelLayer,
-      { font: "file", fontSize: 11, fill: this.palette.labelPrimary, fontWeight: "500", stroke: { color: this.palette.labelStroke, width: 3 } },
+      { font: "file", fontSize: 11.5, fill: this.palette.labelPrimary, fontWeight: "500", stroke: { color: this.palette.labelStroke, width: 3 } },
       TEXT_RESOLUTION,
     );
     this.fileMeta = new LabelPool(
       this.labelLayer,
-      { font: "meta", fontSize: 10, fill: this.palette.labelSecondary, fontWeight: "400", stroke: { color: this.palette.labelStroke, width: 3 } },
+      { font: "meta", fontSize: 10.5, fill: this.palette.labelSecondary, fontWeight: "400", stroke: { color: this.palette.labelStroke, width: 3 } },
       TEXT_RESOLUTION,
     );
 
@@ -218,15 +233,20 @@ export class MapRenderer {
     // frame so a theme switch is visible without moving the camera.
     if (this.lastCamera && this.lastProfile) {
       this.grid.draw(this.lastCamera);
-      this.drawFolderScreen(this.lastCamera, this.lastProfile, this.lastVisibleFolders);
+      this.drawFolderOutlines(this.lastProfile, this.lastCamera.zoom, true);
       this.updateLabels(
         this.lastCamera,
         this.lastProfile,
         this.lastVisibleFolders,
         this.lastVisibleFiles,
       );
+      this.labelLayer.position.set(0, 0);
+      this.folderLabels.reproject(this.lastCamera);
+      this.folderMeta.reproject(this.lastCamera);
+      this.fileLabels.reproject(this.lastCamera);
+      this.fileMeta.reproject(this.lastCamera);
+      this.lastLabelRefreshAt = performance.now();
       this.drawOverlay(this.lastCamera);
-      this.rememberScreen(this.lastCamera, this.lastProfile, this.lastVisibleFolders);
       this.rememberLabels(
         this.lastCamera,
         this.lastProfile,
@@ -390,10 +410,22 @@ export class MapRenderer {
 
     this.world.position.set(width / 2 - camera.x * zoom, height / 2 - camera.y * zoom);
     this.world.scale.set(zoom);
-    if (this.screenChanged(camera, profile, visibleFolders)) {
-      this.grid.draw(camera);
-      this.drawFolderScreen(camera, profile, visibleFolders);
-    }
+
+    const now = performance.now();
+    const cameraMoved =
+      this.prevCameraX !== camera.x ||
+      this.prevCameraY !== camera.y ||
+      this.prevCameraZoom !== camera.zoom;
+    if (cameraMoved) this.lastCameraMoveAt = now;
+    this.prevCameraX = camera.x;
+    this.prevCameraY = camera.y;
+    this.prevCameraZoom = camera.zoom;
+    const settled = now - this.lastCameraMoveAt >= LABEL_SETTLE_MS;
+
+    const screenStarted = performance.now();
+    this.grid.draw(camera);
+    this.drawFolderOutlines(profile, camera.zoom, settled);
+    const screenMs = performance.now() - screenStarted;
 
     for (const [depth, layer] of this.folderDepthLayers) {
       layer.visible = depth <= profile.folderMaxDepth;
@@ -427,13 +459,41 @@ export class MapRenderer {
       }
     }
 
-    if (this.labelChanged(camera, profile, visibleFolders, visibleFiles)) {
+    const labelsStarted = performance.now();
+    const zoomChanged =
+      this.labelState.zoom !== camera.zoom ||
+      this.labelState.width !== camera.width ||
+      this.labelState.height !== camera.height ||
+      this.labelState.level !== profile.level ||
+      this.labelState.folderDepth !== profile.folderLabelMaxDepth ||
+      this.labelState.revision !== this.screenRevision;
+    const labelsDue = zoomChanged
+      ? now - this.lastLabelRefreshAt >= LABEL_ZOOM_MS
+      : now - this.lastCameraMoveAt >= LABEL_SETTLE_MS &&
+        now - this.lastLabelRefreshAt >= LABEL_SETTLE_MS;
+    if (labelsDue) {
+      // Text rasterisation is the expensive part: it only happens once the
+      // map is still, or at most 5 Hz during a zoom. Existing labels stay
+      // visible and world-anchored between passes.
       this.updateLabels(camera, profile, visibleFolders, visibleFiles);
+      this.rememberLabels(camera, profile, visibleFolders, visibleFiles);
+      this.lastLabelRefreshAt = now;
     }
+    // Existing labels are reprojected every frame: pan and zoom stay glued
+    // without regenerating a single glyph texture.
+    this.folderLabels.reproject(camera);
+    this.folderMeta.reproject(camera);
+    this.fileLabels.reproject(camera);
+    this.fileMeta.reproject(camera);
+    const labelsMs = performance.now() - labelsStarted;
+
+    const overlayStarted = performance.now();
     this.drawOverlay(camera);
+    const overlayMs = performance.now() - overlayStarted;
+
     this.frameCount += 1;
     if (this.frameCount % 600 === 0) this.pruneTextTextureKeys();
-    return { chunksVisible };
+    return { chunksVisible, screenMs, labelsMs, overlayMs };
   }
 
   getChunkCount(): number {
@@ -485,8 +545,7 @@ export class MapRenderer {
 
     this.screenRevision += 1;
     if (this.lastCamera && this.lastProfile) {
-      this.drawFolderScreen(this.lastCamera, this.lastProfile, this.lastVisibleFolders);
-      this.rememberScreen(this.lastCamera, this.lastProfile, this.lastVisibleFolders);
+      this.drawFolderOutlines(this.lastProfile, this.lastCamera.zoom, true);
       this.rememberLabels(
         this.lastCamera,
         this.lastProfile,
@@ -511,9 +570,22 @@ export class MapRenderer {
   }
 
   hasPulses(): boolean {
-    const now = performance.now();
-    this.pulses = this.pulses.filter((pulse) => now - pulse.start < pulse.duration);
+    if (this.pulses.length === 0) return false;
+    this.prunePulses(performance.now());
     return this.pulses.length > 0;
+  }
+
+  /** In-place compaction: the tick must not allocate while nothing is pulsing. */
+  private prunePulses(now: number): void {
+    let write = 0;
+    for (let read = 0; read < this.pulses.length; read += 1) {
+      const pulse = this.pulses[read];
+      if (pulse && now - pulse.start < pulse.duration) {
+        this.pulses[write] = pulse;
+        write += 1;
+      }
+    }
+    this.pulses.length = write;
   }
 
   destroy(): void {
@@ -529,13 +601,15 @@ export class MapRenderer {
     this.grid.destroy();
     this.folderScreen.destroy();
     this.overlay.destroy();
-    this.labelLayer.destroy({ children: true });
     this.world.destroy({ children: true });
   }
 
   private clearScene(): void {
     this.clearFolders();
     this.clearFiles();
+    this.folderScreen.clear();
+    this.outlineState = null;
+    this.labelLayer.position.set(0, 0);
     this.dataset = null;
   }
 
@@ -586,22 +660,27 @@ export class MapRenderer {
         gitStatuses?.get(folder.id),
       );
       this.folderColors.set(folder.id, accent);
+      const depthScale = folder.depth <= 1 ? 1 : folder.depth === 2 ? 0.84 : 0.66;
       graphics.rect(folder.x, folder.y, folder.width, folder.height).fill({
         color: accent,
-        alpha: this.palette.folderFillAlpha,
+        alpha: this.palette.folderFillAlpha * depthScale,
       });
       graphics.rect(folder.x, folder.y, folder.width, folder.height).stroke({
         width: 1.5,
         color: accent,
-        alpha: this.palette.folderOutlineAlpha,
+        alpha: this.palette.folderOutlineAlpha * depthScale,
       });
       if (folder.headerHeight > 0) {
         graphics
           .rect(folder.x, folder.y, folder.width, folder.headerHeight)
-          .fill({ color: accent, alpha: this.palette.folderHeaderAlpha });
+          .fill({ color: accent, alpha: this.palette.folderHeaderAlpha * depthScale });
         graphics
           .rect(folder.x, folder.y, folder.width, folder.headerHeight)
-          .stroke({ width: 1, color: accent, alpha: this.palette.folderHeaderOutlineAlpha });
+          .stroke({
+            width: 1,
+            color: accent,
+            alpha: this.palette.folderHeaderOutlineAlpha * depthScale,
+          });
       }
     }
 
@@ -780,7 +859,10 @@ export class MapRenderer {
     this.labelGrid.reset();
 
     for (const folder of visibleFolders) {
-      if (folder.isRoot || folder.depth > profile.folderLabelMaxDepth) continue;
+      // Depth is not a quality criterion: a large deep folder deserves its
+      // name just as much as a large shallow one. The size check and the
+      // collision grid below keep the label count under control.
+      if (folder.isRoot) continue;
       const node = dataset.byId.get(folder.id);
       if (!node || node.type !== "folder") continue;
 
@@ -794,35 +876,50 @@ export class MapRenderer {
 
       const maxWidth = screenWidth - 16;
       const label = this.fitLabelCached(node.name, maxWidth, "folder");
-      const labelWidth = Math.min(maxWidth, label.length * 6.6 + 2);
+      const labelWidth = Math.min(maxWidth, label.length * 7.1 + 2);
+      const labelScreenX = Math.round(screenX + 8);
+      const labelScreenY = Math.round(screenY + 7);
       if (
         !this.claimLabelRect({
-          x: screenX + 8,
-          y: screenY + 7,
+          x: labelScreenX,
+          y: labelScreenY,
           width: labelWidth,
-          height: 14,
+          height: 15,
         })
       ) {
         continue;
       }
-      this.folderLabels.place(label, screenX + 8, screenY + 7);
+      this.folderLabels.place(
+        label,
+        this.labelWorldX(camera, labelScreenX),
+        this.labelWorldY(camera, labelScreenY),
+      );
 
+      // Two text lines only fit when the folder header is tall enough on
+      // screen; otherwise the count would cover the child files.
       const showMeta =
-        (profile.level === "far" && folder.depth === 1 && screenHeight > 46) ||
-        (profile.level === "near" && screenWidth > 120 && screenHeight > 62);
+        screenWidth > 120 &&
+        screenHeight > 54 &&
+        folder.headerHeight * camera.zoom >= 26 &&
+        (folder.depth <= 2 || profile.level === "near");
       if (showMeta) {
         const meta = this.folderMetaLabel(node);
         const metaLabel = this.fitLabelCached(meta, maxWidth, "meta");
-        const metaWidth = Math.min(maxWidth, metaLabel.length * 5.6 + 2);
+        const metaWidth = Math.min(maxWidth, metaLabel.length * 5.9 + 2);
+        const metaScreenY = Math.round(screenY + 24);
         if (
           this.claimLabelRect({
-            x: screenX + 8,
-            y: screenY + 23,
+            x: labelScreenX,
+            y: metaScreenY,
             width: metaWidth,
-            height: 12,
+            height: 13,
           })
         ) {
-          this.folderMeta.place(metaLabel, screenX + 8, screenY + 23);
+          this.folderMeta.place(
+            metaLabel,
+            this.labelWorldX(camera, labelScreenX),
+            this.labelWorldY(camera, metaScreenY),
+          );
         }
       }
     }
@@ -842,29 +939,40 @@ export class MapRenderer {
 
         const maxWidth = screenWidth - 14;
         const label = this.fitLabelCached(node.name, maxWidth, "file");
+        const labelScreenX = Math.round(screenX + 7);
+        const labelScreenY = Math.round(screenY + 6);
         if (
           !this.claimLabelRect({
-            x: screenX + 7,
-            y: screenY + 6,
-            width: Math.min(maxWidth, label.length * 6.1 + 2),
-            height: 13,
+            x: labelScreenX,
+            y: labelScreenY,
+            width: Math.min(maxWidth, label.length * 6.4 + 2),
+            height: 14,
           })
         ) {
           continue;
         }
-        this.fileLabels.place(label, screenX + 7, screenY + 6);
+        this.fileLabels.place(
+          label,
+          this.labelWorldX(camera, labelScreenX),
+          this.labelWorldY(camera, labelScreenY),
+        );
         if (screenHeight > 46) {
           const meta = this.fileMetaLabel(node);
           const metaLabel = this.fitLabelCached(meta, maxWidth, "meta");
+          const metaScreenY = Math.round(screenY + 21);
           if (
             this.claimLabelRect({
-              x: screenX + 7,
-              y: screenY + 21,
-              width: Math.min(maxWidth, metaLabel.length * 5.4 + 2),
-              height: 11,
+              x: labelScreenX,
+              y: metaScreenY,
+              width: Math.min(maxWidth, metaLabel.length * 5.7 + 2),
+              height: 12,
             })
           ) {
-            this.fileMeta.place(metaLabel, screenX + 7, screenY + 21);
+            this.fileMeta.place(
+              metaLabel,
+              this.labelWorldX(camera, labelScreenX),
+              this.labelWorldY(camera, metaScreenY),
+            );
           }
         }
       }
@@ -878,6 +986,14 @@ export class MapRenderer {
 
   private claimLabelRect(rect: Rect): boolean {
     return this.labelGrid.claim(rect, 2);
+  }
+
+  private labelWorldX(camera: Camera, screenX: number): number {
+    return camera.x + (screenX - camera.width / 2) / camera.zoom;
+  }
+
+  private labelWorldY(camera: Camera, screenY: number): number {
+    return camera.y + (screenY - camera.height / 2) / camera.zoom;
   }
 
   private fitLabelCached(
@@ -953,69 +1069,6 @@ export class MapRenderer {
     return value;
   }
 
-  private screenChanged(
-    camera: Camera,
-    profile: LodProfile,
-    visibleFolders: readonly FolderBox[],
-  ): boolean {
-    if (
-      this.screenState.x === camera.x &&
-      this.screenState.y === camera.y &&
-      this.screenState.zoom === camera.zoom &&
-      this.screenState.width === camera.width &&
-      this.screenState.height === camera.height &&
-      this.screenState.level === profile.level &&
-      this.screenState.folderDepth === profile.folderMaxDepth &&
-      this.screenState.folders === visibleFolders.length &&
-      this.screenState.revision === this.screenRevision
-    ) {
-      return false;
-    }
-    this.rememberScreen(camera, profile, visibleFolders);
-    return true;
-  }
-
-  private rememberScreen(
-    camera: Camera,
-    profile: LodProfile,
-    visibleFolders: readonly FolderBox[],
-  ): void {
-    const state = this.screenState;
-    state.x = camera.x;
-    state.y = camera.y;
-    state.zoom = camera.zoom;
-    state.width = camera.width;
-    state.height = camera.height;
-    state.level = profile.level;
-    state.folderDepth = profile.folderMaxDepth;
-    state.folders = visibleFolders.length;
-    state.revision = this.screenRevision;
-  }
-
-  private labelChanged(
-    camera: Camera,
-    profile: LodProfile,
-    visibleFolders: readonly FolderBox[],
-    visibleFiles: readonly FileBox[],
-  ): boolean {
-    if (
-      this.labelState.x === camera.x &&
-      this.labelState.y === camera.y &&
-      this.labelState.zoom === camera.zoom &&
-      this.labelState.width === camera.width &&
-      this.labelState.height === camera.height &&
-      this.labelState.level === profile.level &&
-      this.labelState.folderDepth === profile.folderLabelMaxDepth &&
-      this.labelState.folders === visibleFolders.length &&
-      this.labelState.files === visibleFiles.length &&
-      this.labelState.revision === this.screenRevision
-    ) {
-      return false;
-    }
-    this.rememberLabels(camera, profile, visibleFolders, visibleFiles);
-    return true;
-  }
-
   private rememberLabels(
     camera: Camera,
     profile: LodProfile,
@@ -1058,43 +1111,55 @@ export class MapRenderer {
     }
   }
 
-  private drawFolderScreen(
-    camera: Camera,
-    profile: LodProfile,
-    visibleFolders: readonly FolderBox[],
-  ): void {
+  /**
+   * Folder borders live in world space. They are rebuilt only when the LOD or
+   * the zoom changes meaningfully: panning is handled by the world transform.
+   */
+  private drawFolderOutlines(profile: LodProfile, zoom: number, settled: boolean): void {
+    const state = this.outlineState;
+    if (state && state.level === profile.level && state.revision === this.screenRevision) {
+      // During motion the line width scales with the world transform; rebuild
+      // only once the camera is still (or after an extreme zoom).
+      if (!settled && Math.abs(zoom - state.zoom) / state.zoom < 0.5) return;
+      if (settled && Math.abs(zoom - state.zoom) / state.zoom < 0.005) return;
+    }
+    this.outlineState = { zoom, level: profile.level, revision: this.screenRevision };
+
     const graphics = this.folderScreen;
     graphics.clear();
     const far = profile.level === "far";
+    const lineWidth = 1 / zoom;
+    const inset = 0.5 / zoom;
+    const strokeAlpha = far
+      ? this.palette.folderScreenStrokeFar
+      : profile.level === "mid"
+        ? this.palette.folderScreenStrokeMid
+        : this.palette.folderScreenStrokeNear;
 
-    for (const folder of visibleFolders) {
-      if (folder.isRoot) continue;
-      const screenX = (folder.x - camera.x) * camera.zoom + camera.width / 2;
-      const screenY = (folder.y - camera.y) * camera.zoom + camera.height / 2;
-      const screenWidth = folder.width * camera.zoom;
-      const screenHeight = folder.height * camera.zoom;
-      if (screenX > camera.width || screenX + screenWidth < 0) continue;
-      if (screenY > camera.height || screenY + screenHeight < 0) continue;
-      if (screenWidth < 2 || screenHeight < 2) continue;
-
+    for (const folder of this.folderBoxes) {
+      if (folder.isRoot || folder.depth === 0 || folder.depth > profile.folderMaxDepth) {
+        continue;
+      }
       const accent = this.folderColors.get(folder.id) ?? folderAccent(folder.id);
       const depthScale = folder.depth <= 1 ? 1 : folder.depth === 2 ? 0.82 : 0.64;
       if (far) {
-        graphics.rect(screenX, screenY, screenWidth, screenHeight).fill({
+        graphics.rect(folder.x, folder.y, folder.width, folder.height).fill({
           color: accent,
           alpha: this.palette.folderScreenFillAlpha * depthScale,
         });
       }
-      graphics.rect(screenX + 0.5, screenY + 0.5, screenWidth - 1, screenHeight - 1).stroke({
-        width: 1,
-        color: accent,
-        alpha:
-          (far
-            ? this.palette.folderScreenStrokeFar
-            : profile.level === "mid"
-              ? this.palette.folderScreenStrokeMid
-              : this.palette.folderScreenStrokeNear) * depthScale,
-      });
+      graphics
+        .rect(
+          folder.x + inset,
+          folder.y + inset,
+          Math.max(0, folder.width - inset * 2),
+          Math.max(0, folder.height - inset * 2),
+        )
+        .stroke({
+          width: lineWidth,
+          color: accent,
+          alpha: strokeAlpha * depthScale,
+        });
     }
   }
 
@@ -1108,11 +1173,12 @@ export class MapRenderer {
       if (box) {
         const screen = this.projectBox(box, camera);
         if (this.isOnScreen(screen, camera)) {
-          graphics.roundRect(screen.x, screen.y, screen.width, screen.height, 3).stroke({
-            width: 1,
-            color: this.palette.hoverOutline,
-            alpha: 0.65,
-          });
+          graphics
+            .roundRect(screen.x, screen.y, screen.width, screen.height, 3)
+            .fill({ color: this.palette.accent, alpha: 0.055 });
+          graphics
+            .roundRect(screen.x + 0.5, screen.y + 0.5, screen.width - 1, screen.height - 1, 3)
+            .stroke({ width: 1.5, color: this.palette.hoverOutline, alpha: 0.9 });
         }
       }
     }
@@ -1123,17 +1189,20 @@ export class MapRenderer {
         const screen = this.projectBox(box, camera);
         if (this.isOnScreen(screen, camera)) {
           graphics
+            .roundRect(screen.x, screen.y, screen.width, screen.height, 3)
+            .fill({ color: this.palette.accent, alpha: 0.07 });
+          graphics
             .roundRect(screen.x - 2, screen.y - 2, screen.width + 4, screen.height + 4, 4)
-            .stroke({ width: 1.5, color: this.palette.accent, alpha: 0.95 });
+            .stroke({ width: 2, color: this.palette.accent, alpha: 1 });
           graphics
             .roundRect(screen.x - 4, screen.y - 4, screen.width + 8, screen.height + 8, 5)
-            .stroke({ width: 1, color: this.palette.selectionHalo, alpha: 0.8 });
+            .stroke({ width: 1, color: this.palette.accent, alpha: 0.32 });
         }
       }
     }
 
     if (this.pulses.length > 0) {
-      this.pulses = this.pulses.filter((pulse) => now - pulse.start < pulse.duration);
+      this.prunePulses(now);
       for (const pulse of this.pulses) {
         const box = this.boxes.get(pulse.id);
         if (!box) continue;

@@ -1,0 +1,29 @@
+.hud {
+  position: fixed;
+  left: 50%;
+  bottom: 10px;
+  z-index: 30;
+  transform: translateX(-50%);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  max-width: calc(100vw - 20px);
+  padding: 6px 9px;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  line-height: 1.4;
+  color: var(--text-soft);
+  background: rgba(4, 8, 14, 0.9);
+  border: 1px solid var(--border-hover);
+  border-radius: 4px;
+  pointer-events: none;
+}
+
+.hud b {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.phases {
+  color: var(--muted);
+}

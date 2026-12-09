@@ -1,9 +1,10 @@
 # Third-party notices
 
-CodeMap distributes a Go binary (with embedded frontend assets). The following
-third-party components are included or bundled. All are permissive except a
-build-only MPL-2.0 tool noted below. Keep this file with every distributed
-archive.
+CodeMap distributes a Go binary (with embedded frontend assets) and, in release
+archives, a bundled llama.cpp runtime. The following third-party components are
+included or bundled. Most are permissive; the CUDA runtime follows NVIDIA's
+redistribution terms and one build-only tool is MPL-2.0. Keep this file with
+every distributed archive.
 
 ## Frontend runtime (bundled)
 
@@ -47,16 +48,35 @@ generated CSS.
 Full dependency versions are in `backend/go.mod` / `go.sum` and
 `frontend/package-lock.json`.
 
-## AI Explain (non embarqué dans le binaire)
+## AI Explain (runtime embarqué, modèle téléchargé)
 
-| Composant | Rôle | Licence |
-| --- | --- | --- |
-| Qwen3.5-2B Q5_K_M (unsloth/Qwen3.5-2B-GGUF) | Modèle GGUF téléchargé à la demande | Apache-2.0 |
-| llama.cpp / llama-server | Moteur d'inférence local fourni par l'utilisateur | MIT |
+Les archives CodeMap contiennent un runtime `llama-server` précompilé pour AI
+Explain. Les assets proviennent de la release nightly `b13083` de
+`ggml-org/llama.cpp`, épinglée dans `scripts/llama-runtime.json`.
 
-Ces composants ne sont pas inclus dans les archives CodeMap. Le modèle est
-téléchargé dans le dossier de données de l'application et peut être supprimé
-depuis le panneau AI Explain.
+| Composant | Rôle | Licence | Inclus dans l'archive |
+| --- | --- | --- | --- |
+| llama.cpp / `llama-server` (`b13083`) | Moteur d'inférence local | MIT | Oui, `runtime/<backend>/` |
+| LLVM OpenMP runtime (`LICENSE-LLVM-OpenMP`) | Runtime OpenMP des builds Windows | Apache-2.0 WITH LLVM-exception | Oui, certains assets Windows |
+| NVIDIA CUDA Runtime (`cudart`, `cublas`, `cublasLt`) | Dépendances du backend CUDA | CUDA Toolkit EULA / NVIDIA CUDA redistributable | Oui, `runtime/cuda/` |
+| Qwen3.5-2B Q5_K_M (`unsloth/Qwen3.5-2B-GGUF`) | Modèle GGUF | Apache-2.0 (carte du modèle) | Non, téléchargé à la demande |
+| Vulkan loader / pilote | Backend Vulkan | Fourni par le système | Non |
+| Metal | Backend macOS | Fourni par macOS | Non |
+
+Le backend CUDA fusionne deux assets upstream : `llama-b13083-bin-*-cuda-*`
+(serveur et `libggml-cuda`) et `cudart-llama-*` (`cudart`, `cublas`,
+`cublasLt`). Les fichiers de licence fournis par ces assets (`LICENSE`,
+`LICENSE-LLVM-OpenMP`) sont copiés dans le dossier du backend.
+
+Les binaires Windows de llama.cpp importent `VCRUNTIME140*.dll` et
+`MSVCP140.dll` mais ne les livrent pas. CodeMap ne redistribue pas ces DLL
+Microsoft ; le **Microsoft Visual C++ Redistributable** doit être installé par
+l'utilisateur. Cette dépendance n'est pas incluse dans les notices ci-dessus
+car elle n'est pas bundlée.
+
+Le modèle Qwen est stocké dans le dossier de données de l'application
+(`models/`) et peut être supprimé depuis le panneau AI Explain. Il n'est pas
+inclus dans les archives CodeMap.
 
 ## Assets
 

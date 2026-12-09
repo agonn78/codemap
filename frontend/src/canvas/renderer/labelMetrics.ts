@@ -1,9 +1,9 @@
 const FONT_FAMILY = '"Segoe UI", "Inter", system-ui, sans-serif';
 
 const FONT_SPECS = {
-  folder: '600 12px ' + FONT_FAMILY,
-  meta: '400 10px ' + FONT_FAMILY,
-  file: '500 11px ' + FONT_FAMILY,
+  folder: '600 13px ' + FONT_FAMILY,
+  meta: '400 10.5px ' + FONT_FAMILY,
+  file: '500 11.5px ' + FONT_FAMILY,
 } as const;
 
 export type LabelFont = keyof typeof FONT_SPECS;

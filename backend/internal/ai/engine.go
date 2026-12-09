@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -50,44 +52,6 @@ func (l *logRing) String() string {
 	return text
 }
 
-func (m *Manager) resolveRuntimePath() (string, bool, string) {
-	settings := m.currentSettings()
-	candidates := []string{settings.RuntimePath, m.options.RuntimePath}
-	for _, candidate := range candidates {
-		candidate = strings.TrimSpace(candidate)
-		if candidate == "" {
-			continue
-		}
-		if fileExecutable(candidate) {
-			return candidate, true, ""
-		}
-		return "", false, "chemin configuré introuvable : " + candidate
-	}
-	if path, err := exec.LookPath("llama-server"); err == nil {
-		return path, true, ""
-	}
-	name := "llama-server"
-	if runtime.GOOS == "windows" {
-		name += ".exe"
-	}
-	local := filepath.Join(m.options.DataDir, "runtime", name)
-	if fileExecutable(local) {
-		return local, true, ""
-	}
-	return "", false, "installez llama.cpp (llama-server) ou renseignez son chemin"
-}
-
-func fileExecutable(path string) bool {
-	info, err := os.Stat(path)
-	if err != nil || !info.Mode().IsRegular() {
-		return false
-	}
-	if runtime.GOOS == "windows" {
-		return true
-	}
-	return info.Mode()&0o111 != 0
-}
-
 func (m *Manager) currentEndpoint() string {
 	m.engineMu.Lock()
 	defer m.engineMu.Unlock()
@@ -102,41 +66,61 @@ func (m *Manager) engineStatus() EngineStatus {
 	state := m.engineState
 	lastError := m.engineLastError
 	lastUsed := m.engineLastUsed
+	version := m.engineVersion
+	activeBackend := m.engineActiveBackend
 	logTail := ""
 	if m.engineLog != nil {
 		logTail = m.engineLog.String()
 	}
 	external := m.options.Endpoint != ""
 	m.engineMu.Unlock()
+
+	backend := BackendUnknown
+	backendSource := ""
+	bundled := false
+	runtimePath := ""
+	available := false
 	if external {
 		state = "ready"
-	}
-	runtimePath, available, detail := m.resolveRuntimePath()
-	if external {
+		backend = BackendExternal
+		backendSource = "configured"
+		activeBackend = BackendExternal
 		available = true
 		runtimePath = "llama-server externe"
-		detail = ""
+	} else {
+		selection, detail := m.runtimeSelection()
+		if selection.Path != "" {
+			backend = selection.Backend
+			backendSource = selection.Source
+			bundled = selection.Bundled
+			runtimePath = selection.Path
+			available = true
+		} else if detail != "" {
+			lastError = detail
+		}
 	}
 	if state == "" {
 		state = "stopped"
 	}
-	if !available {
+	if !external && !available {
 		state = "unavailable"
-		if detail != "" {
-			lastError = detail
-		}
 	}
 	settings := m.currentSettings()
 	status := EngineStatus{
-		Available:     available,
-		External:      external,
-		Kind:          "llama-server",
-		Path:          runtimePath,
-		State:         state,
-		ModelLoaded:   state == "ready",
-		LastError:     lastError,
-		LogTail:       logTail,
-		IdleUnloadSec: settings.IdleUnloadSeconds,
+		Available:      available,
+		External:       external,
+		Kind:           "llama-server",
+		Path:           runtimePath,
+		State:          state,
+		Backend:        backend,
+		BackendSource:  backendSource,
+		ActiveBackend:  activeBackend,
+		Bundled:        bundled,
+		RuntimeVersion: version,
+		ModelLoaded:    state == "ready",
+		LastError:      lastError,
+		LogTail:        logTail,
+		IdleUnloadSec:  settings.IdleUnloadSeconds,
 	}
 	if external {
 		status.Kind = "external"
@@ -144,12 +128,14 @@ func (m *Manager) engineStatus() EngineStatus {
 	if !lastUsed.IsZero() {
 		status.LastUsedAt = lastUsed.UTC().Format(time.RFC3339)
 	}
+	status.Metrics = m.engineMetricsSnapshot()
 	return status
 }
 
 func (m *Manager) StartEngine(ctx context.Context) error {
 	if m.options.Endpoint != "" {
-		if err := checkHealth(ctx, strings.TrimRight(m.options.Endpoint, "/")); err != nil {
+		endpoint := strings.TrimRight(m.options.Endpoint, "/")
+		if err := checkHealth(ctx, endpoint); err != nil {
 			m.setEngineError("moteur externe injoignable : " + err.Error())
 			return fmt.Errorf("%w: %v", ErrEngine, err)
 		}
@@ -157,6 +143,9 @@ func (m *Manager) StartEngine(ctx context.Context) error {
 		m.engineState = "ready"
 		m.engineLastError = ""
 		m.engineLastUsed = time.Now()
+		m.engineVersion = ""
+		m.engineActiveBackend = BackendExternal
+		m.engineAPIKey = ""
 		m.engineMu.Unlock()
 		return nil
 	}
@@ -170,8 +159,12 @@ func (m *Manager) StartEngine(ctx context.Context) error {
 		m.engineMu.Unlock()
 		return fmt.Errorf("%w: démarrage déjà en cours", ErrEngine)
 	}
-	runtimePath, available, detail := m.resolveRuntimePath()
-	if !available {
+	m.engineMu.Unlock()
+
+	// Filesystem and hardware probes intentionally happen outside engineMu.
+	selection, detail := m.runtimeSelection()
+	if selection.Path == "" {
+		m.engineMu.Lock()
 		m.engineState = "unavailable"
 		m.engineLastError = detail
 		m.engineMu.Unlock()
@@ -180,49 +173,209 @@ func (m *Manager) StartEngine(ctx context.Context) error {
 	modelPath := m.modelPath()
 	info, err := os.Stat(modelPath)
 	if err != nil || !info.Mode().IsRegular() {
+		m.engineMu.Lock()
 		m.engineState = "stopped"
 		m.engineLastError = ErrModelMissing.Error()
 		m.engineMu.Unlock()
 		return ErrModelMissing
 	}
+
+	m.engineMu.Lock()
+	if m.engineState == "ready" && m.engineCmd != nil {
+		m.engineMu.Unlock()
+		return nil
+	}
+	if m.engineState == "starting" {
+		m.engineMu.Unlock()
+		return fmt.Errorf("%w: démarrage déjà en cours", ErrEngine)
+	}
 	m.engineState = "starting"
 	m.engineLastError = ""
-	m.enginePath = runtimePath
+	m.enginePath = selection.Path
+	m.engineActiveBackend = ""
 	m.engineMu.Unlock()
-	if err := m.spawn(ctx, runtimePath, modelPath); err != nil {
+
+	if err := m.spawn(ctx, selection.Path, modelPath); err != nil {
 		m.setEngineError(err.Error())
 		return fmt.Errorf("%w: %v", ErrEngine, err)
 	}
 	return nil
 }
 
+type launchOptions struct {
+	ModelPath      string
+	Host           string
+	Port           int
+	ContextSize    int
+	Threads        int
+	Jinja          bool
+	Offline        bool
+	APIKey         string
+	Optional       bool
+	Tuning         bool
+	NoUI           bool
+	SingleSlot     int
+	CORSOrigins    string
+	GPULayers      int
+	BatchSize      int
+	UBatchSize     int
+	Mmap           bool
+	FlashAttention bool
+}
+
+func gpuLayersValue(layers int) string {
+	if layers < 0 {
+		return "auto"
+	}
+	return strconv.Itoa(layers)
+}
+
+func flashAttentionValue(enabled bool) string {
+	if enabled {
+		return "on"
+	}
+	return "off"
+}
+
+// buildRuntimeArgs is pure so the flag contract can be unit-tested without
+// spawning llama-server. Core flags (model, loopback bind, API key, offline)
+// are always emitted; version-dependent flags live in the optional group that
+// spawn can retry without.
+func buildRuntimeArgs(options launchOptions) []string {
+	args := []string{
+		"-m", options.ModelPath,
+		"--host", options.Host,
+		"--port", strconv.Itoa(options.Port),
+		"-c", strconv.Itoa(options.ContextSize),
+	}
+	if options.Threads > 0 {
+		args = append(args, "-t", strconv.Itoa(options.Threads))
+	}
+	if options.Offline {
+		args = append(args, "--offline")
+	}
+	if options.APIKey != "" {
+		args = append(args, "--api-key", options.APIKey)
+	}
+	if options.Optional {
+		if options.NoUI {
+			args = append(args, "--no-ui")
+		}
+		if options.SingleSlot > 0 {
+			args = append(args, "-np", strconv.Itoa(options.SingleSlot))
+		}
+		if options.CORSOrigins != "" {
+			args = append(args, "--cors-origins", options.CORSOrigins)
+		}
+		if !options.Mmap {
+			args = append(args, "--load-mode", "none")
+		}
+	}
+	if options.Tuning {
+		args = append(args, "-ngl", gpuLayersValue(options.GPULayers))
+		args = append(args, "-fa", flashAttentionValue(options.FlashAttention))
+		if options.BatchSize > 0 {
+			args = append(args, "--batch-size", strconv.Itoa(options.BatchSize))
+		}
+		if options.UBatchSize > 0 {
+			args = append(args, "--ubatch-size", strconv.Itoa(options.UBatchSize))
+		}
+	}
+	if options.Jinja {
+		args = append(args, "--jinja")
+	}
+	return args
+}
+
+func argumentError(detail string) bool {
+	detail = strings.ToLower(detail)
+	for _, marker := range []string{"argument", "unrecognized", "unknown option", "invalid option", "invalid parameter"} {
+		if strings.Contains(detail, marker) {
+			return true
+		}
+	}
+	return false
+}
+
 func (m *Manager) spawn(ctx context.Context, runtimePath, modelPath string) error {
-	// llama.cpp versions differ slightly: try the chat template flag first and
-	// retry without it when an older binary rejects the option.
-	for attempt := 0; attempt < 2; attempt++ {
-		withJinja := attempt == 0
+	settings := m.currentSettings()
+	apiKey, err := generateAPIKey()
+	if err != nil {
+		return fmt.Errorf("génération de la clé API du moteur: %w", err)
+	}
+	m.engineMu.Lock()
+	m.engineAPIKey = apiKey
+	m.engineActiveBackend = ""
+	m.engineMu.Unlock()
+
+	started := false
+	defer func() {
+		if started {
+			return
+		}
+		m.engineMu.Lock()
+		if m.engineAPIKey == apiKey {
+			m.engineAPIKey = ""
+		}
+		m.engineMu.Unlock()
+	}()
+
+	// Older llama.cpp builds reject --jinja and newer optional flags. First
+	// retry without the version-dependent compatibility flags, then without
+	// tuning flags, then without --jinja. The API key stays in every attempt so
+	// the managed server is never exposed without authentication.
+	attempts := []struct {
+		jinja    bool
+		optional bool
+		tuning   bool
+	}{
+		{jinja: true, optional: true, tuning: true},
+		{jinja: true, optional: false, tuning: true},
+		{jinja: true, optional: false, tuning: false},
+		{jinja: false, optional: false, tuning: false},
+	}
+	var lastErr error
+	for attemptIndex, attempt := range attempts {
 		port, err := freePort()
 		if err != nil {
 			return err
 		}
-		settings := m.currentSettings()
-		args := []string{
-			"-m", modelPath,
-			"--host", "127.0.0.1",
-			"--port", strconv.Itoa(port),
-			"-c", strconv.Itoa(settings.ContextSize),
+		options := launchOptions{
+			ModelPath:      modelPath,
+			Host:           "127.0.0.1",
+			Port:           port,
+			ContextSize:    settings.ContextSize,
+			Threads:        settings.Threads,
+			Jinja:          attempt.jinja,
+			Offline:        true,
+			APIKey:         apiKey,
+			Optional:       attempt.optional,
+			Tuning:         attempt.tuning,
+			NoUI:           true,
+			SingleSlot:     1,
+			CORSOrigins:    "localhost",
+			GPULayers:      settings.GPULayers,
+			BatchSize:      settings.BatchSize,
+			UBatchSize:     settings.UBatchSize,
+			Mmap:           settings.Mmap,
+			FlashAttention: settings.FlashAttention,
 		}
-		if settings.Threads > 0 {
-			args = append(args, "-t", strconv.Itoa(settings.Threads))
-		}
-		if withJinja {
-			args = append(args, "--jinja")
-		}
+		args := buildRuntimeArgs(options)
 		cmd := exec.Command(runtimePath, args...)
+		runtimeDir := filepath.Dir(runtimePath)
+		cmd.Dir = runtimeDir
+		cmd.Env = runtimeEnvironment(runtime.GOOS, runtimeDir, os.Environ())
+		m.engineMu.Lock()
+		m.engineAPIKey = apiKey
+		m.engineMu.Unlock()
 		log := &logRing{}
 		cmd.Stdout = log
 		cmd.Stderr = log
 		if err := cmd.Start(); err != nil {
+			lastErr = err
+			if attemptIndex < len(attempts)-1 {
+				continue
+			}
 			return err
 		}
 		done := make(chan struct{})
@@ -234,22 +387,141 @@ func (m *Manager) spawn(ctx context.Context, runtimePath, modelPath string) erro
 		m.stopping = false
 		m.engineMu.Unlock()
 		go m.waitProcess(cmd, done)
-		if err := waitHealthy(ctx, m.currentEndpoint(), 2*time.Minute); err == nil {
+		healthErr := waitHealthyOrExit(ctx, m.currentEndpoint(), apiKey, done, 2*time.Minute)
+		if healthErr == nil {
 			m.engineMu.Lock()
 			m.engineState = "ready"
 			m.engineLastUsed = time.Now()
 			m.engineLastError = ""
 			m.engineMu.Unlock()
+			started = true
+			m.resetResourceSample()
+			go m.captureRuntimeInfo(runtimePath, settings.Backend, cmd, log)
 			return nil
-		} else if withJinja && strings.Contains(strings.ToLower(log.String()), "argument") {
-			m.stopManagedProcess()
+		}
+		lastErr = fmt.Errorf("llama-server n'a pas démarré : %v", healthErr)
+		m.stopManagedProcess()
+		if argumentError(log.String()) && (attempt.optional || attempt.tuning || attempt.jinja) {
 			continue
-		} else {
-			m.stopManagedProcess()
-			return fmt.Errorf("llama-server n'a pas démarré : %v", err)
+		}
+		return lastErr
+	}
+	if lastErr == nil {
+		lastErr = errors.New("llama-server n'a pas démarré")
+	}
+	return lastErr
+}
+
+func generateAPIKey() (string, error) {
+	buffer := make([]byte, 32)
+	if _, err := rand.Read(buffer); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(buffer), nil
+}
+
+func (m *Manager) currentAPIKey() string {
+	m.engineMu.Lock()
+	defer m.engineMu.Unlock()
+	return m.engineAPIKey
+}
+
+// captureRuntimeInfo records observability only: a runtime version and the
+// best-effort active backend. --list-devices and startup logs are hints, not a
+// guarantee that the binary actually offloaded layers to a GPU.
+func (m *Manager) captureRuntimeInfo(runtimePath, requested string, cmd *exec.Cmd, log *logRing) {
+	version := probeRuntimeVersion(runtimePath)
+	active := backendFromLog(log.String(), requested)
+	if active == "" {
+		active = probeRuntimeBackend(runtimePath, requested)
+	}
+	m.engineMu.Lock()
+	if m.engineCmd != cmd {
+		m.engineMu.Unlock()
+		return
+	}
+	m.engineVersion = version
+	m.engineActiveBackend = active
+	m.engineMu.Unlock()
+}
+
+func probeRuntimeVersion(runtimePath string) string {
+	output, err := runRuntimeCommand(2*time.Second, runtimePath, "--version")
+	if err != nil {
+		return ""
+	}
+	line := strings.TrimSpace(strings.Split(string(output), "\n")[0])
+	if len(line) > 200 {
+		line = line[:200]
+	}
+	return line
+}
+
+func probeRuntimeBackend(runtimePath, requested string) string {
+	if requested == BackendCPU {
+		return BackendCPU
+	}
+	output, err := runRuntimeCommand(3*time.Second, runtimePath, "--list-devices")
+	if err != nil {
+		return ""
+	}
+	return backendFromDevices(string(output))
+}
+
+// runRuntimeCommand runs an informational runtime probe with the same working
+// directory and loader path as the real server so bundled sidecar libraries are
+// discoverable.
+func runRuntimeCommand(timeout time.Duration, runtimePath string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, runtimePath, args...)
+	runtimeDir := filepath.Dir(runtimePath)
+	cmd.Dir = runtimeDir
+	cmd.Env = runtimeEnvironment(runtime.GOOS, runtimeDir, os.Environ())
+	return cmd.CombinedOutput()
+}
+
+func backendFromDevices(detail string) string {
+	for _, line := range strings.Split(strings.ToLower(detail), "\n") {
+		line = strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(line, "cuda") && strings.Contains(line, ":"):
+			return BackendCUDA
+		case strings.HasPrefix(line, "vulkan") && strings.Contains(line, ":"):
+			return BackendVulkan
+		case strings.HasPrefix(line, "metal") && strings.Contains(line, ":"):
+			return BackendMetal
 		}
 	}
-	return errors.New("llama-server n'a pas démarré")
+	for _, line := range strings.Split(strings.ToLower(detail), "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "cpu") {
+			return BackendCPU
+		}
+	}
+	return ""
+}
+
+func backendFromLog(detail, requested string) string {
+	if requested == BackendCPU {
+		return BackendCPU
+	}
+	detail = strings.ToLower(detail)
+	switch {
+	case strings.Contains(detail, "using device cuda"),
+		strings.Contains(detail, "cuda0"):
+		return BackendCUDA
+	case strings.Contains(detail, "using device vulkan"),
+		strings.Contains(detail, "vulkan0"):
+		return BackendVulkan
+	case strings.Contains(detail, "using device metal"),
+		strings.Contains(detail, "metal0"):
+		return BackendMetal
+	case strings.Contains(detail, "using device cpu"),
+		strings.Contains(detail, "ggml_backend_cpu"):
+		return BackendCPU
+	default:
+		return ""
+	}
 }
 
 func (m *Manager) waitProcess(cmd *exec.Cmd, done chan struct{}) {
@@ -265,6 +537,9 @@ func (m *Manager) waitProcess(cmd *exec.Cmd, done chan struct{}) {
 	m.engineCancel = nil
 	m.engineEndpoint = ""
 	m.engineDone = nil
+	m.engineVersion = ""
+	m.engineActiveBackend = ""
+	m.engineAPIKey = ""
 	if stopping {
 		m.engineState = "stopped"
 		m.engineLastError = ""
@@ -277,6 +552,7 @@ func (m *Manager) waitProcess(cmd *exec.Cmd, done chan struct{}) {
 		}
 	}
 	m.engineMu.Unlock()
+	m.resetResourceSample()
 }
 
 func (m *Manager) stopManagedProcess() {
@@ -285,6 +561,8 @@ func (m *Manager) stopManagedProcess() {
 	done := m.engineDone
 	if cmd == nil || cmd.Process == nil {
 		m.engineState = "stopped"
+		m.engineAPIKey = ""
+		m.engineActiveBackend = ""
 		m.engineMu.Unlock()
 		return
 	}
@@ -310,6 +588,8 @@ func (m *Manager) stopManagedProcess() {
 	}
 	m.engineState = "stopped"
 	m.stopping = false
+	m.engineActiveBackend = ""
+	m.engineAPIKey = ""
 	m.engineMu.Unlock()
 }
 
@@ -363,15 +643,26 @@ func freePort() (int, error) {
 	return listener.Addr().(*net.TCPAddr).Port, nil
 }
 
-func waitHealthy(ctx context.Context, endpoint string, timeout time.Duration) error {
+// waitHealthyOrExit polls the health endpoint but returns as soon as the child
+// process exits, so an unsupported flag does not cost a full timeout. The API
+// key is sent on every probe.
+func waitHealthyOrExit(ctx context.Context, endpoint, apiKey string, done <-chan struct{}, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	var last error
 	for time.Now().Before(deadline) {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		select {
+		case <-done:
+			if last != nil {
+				return last
+			}
+			return errors.New("llama-server s'est arrêté")
+		default:
+		}
 		checkCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		last = checkHealth(checkCtx, endpoint)
+		last = checkHealthWithKey(checkCtx, endpoint, apiKey)
 		cancel()
 		if last == nil {
 			return nil
@@ -379,6 +670,11 @@ func waitHealthy(ctx context.Context, endpoint string, timeout time.Duration) er
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-done:
+			if last != nil {
+				return last
+			}
+			return errors.New("llama-server s'est arrêté")
 		case <-time.After(500 * time.Millisecond):
 		}
 	}
@@ -389,9 +685,16 @@ func waitHealthy(ctx context.Context, endpoint string, timeout time.Duration) er
 }
 
 func checkHealth(ctx context.Context, endpoint string) error {
+	return checkHealthWithKey(ctx, endpoint, "")
+}
+
+func checkHealthWithKey(ctx context.Context, endpoint, apiKey string) error {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"/health", nil)
 	if err != nil {
 		return err
+	}
+	if apiKey != "" {
+		request.Header.Set("Authorization", "Bearer "+apiKey)
 	}
 	response, err := (&http.Client{Timeout: 2 * time.Second}).Do(request)
 	if err != nil {
@@ -436,11 +739,32 @@ type chatChunk struct {
 	} `json:"error"`
 }
 
+type chatMetrics struct {
+	started time.Time
+	first   time.Time
+	last    time.Time
+	chunks  int
+}
+
+func (c *chatMetrics) token(text string) {
+	if text == "" {
+		return
+	}
+	now := time.Now()
+	if c.first.IsZero() {
+		c.first = now
+	} else {
+		c.last = now
+	}
+	c.chunks++
+}
+
 func (m *Manager) chat(ctx context.Context, messages []chatMessage, settings Settings, onToken func(string) error) (string, error) {
 	if err := m.StartEngine(ctx); err != nil {
 		return "", err
 	}
 	endpoint := m.currentEndpoint()
+	metrics := chatMetrics{started: time.Now()}
 	payload, err := json.Marshal(chatRequest{
 		Model: "local", Messages: messages,
 		Temperature: settings.Temperature, TopP: settings.TopP,
@@ -456,6 +780,9 @@ func (m *Manager) chat(ctx context.Context, messages []chatMessage, settings Set
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Accept", "text/event-stream")
+	if apiKey := m.currentAPIKey(); apiKey != "" {
+		request.Header.Set("Authorization", "Bearer "+apiKey)
+	}
 	response, err := (&http.Client{Transport: &http.Transport{ResponseHeaderTimeout: 2 * time.Minute}}).Do(request)
 	if err != nil {
 		return "", fmt.Errorf("%w: %v", ErrEngine, err)
@@ -483,9 +810,12 @@ func (m *Manager) chat(ctx context.Context, messages []chatMessage, settings Set
 			}
 			result.WriteString(text)
 			truncated = chunk.Choices[0].FinishReason == "length"
-			if text != "" && onToken != nil {
-				if err := onToken(text); err != nil {
-					return result.String(), err
+			if text != "" {
+				metrics.token(text)
+				if onToken != nil {
+					if err := onToken(text); err != nil {
+						return result.String(), err
+					}
 				}
 			}
 		}
@@ -522,6 +852,7 @@ func (m *Manager) chat(ctx context.Context, messages []chatMessage, settings Set
 				continue
 			}
 			result.WriteString(text)
+			metrics.token(text)
 			if onToken != nil {
 				if err := onToken(text); err != nil {
 					return result.String(), err
@@ -535,6 +866,7 @@ func (m *Manager) chat(ctx context.Context, messages []chatMessage, settings Set
 	if strings.TrimSpace(result.String()) == "" {
 		return "", fmt.Errorf("%w: réponse vide", ErrEngine)
 	}
+	m.recordInferenceMetrics(computeInferenceMetrics(metrics.started, metrics.first, metrics.last, time.Now(), metrics.chunks))
 	if truncated {
 		note := "\n\n> Note : la réponse a atteint la limite de tokens et peut être incomplète. Augmentez la limite dans les paramètres AI Explain."
 		result.WriteString(note)

@@ -128,7 +128,12 @@ export function SearchBar(props: SearchBarProps): ReactNode {
       </div>
 
       {search.open && search.query.trim() ? (
-        <div className={styles.results} role="listbox" aria-label="Résultats de recherche">
+        <div
+          className={styles.results}
+          data-codemap-blur="true"
+          role="listbox"
+          aria-label="Résultats de recherche"
+        >
           <div className={styles.resultsHead}>
             <span>{search.scope === "content" ? "Recherche de contenu" : "Recherche de noms"}</span>
             {search.scope === "content" && search.indexStatus ? (

@@ -40,6 +40,7 @@ export class CameraController {
   private panSpeed = DEFAULT_PAN_SPEED;
   private scrollMode: ScrollMode = DEFAULT_SCROLL_MODE;
   private lastGestureScale = 0;
+  private dragRect: DOMRect | null = null;
 
   constructor(
     private readonly element: HTMLElement,
@@ -92,12 +93,21 @@ export class CameraController {
   }
 
   private localPoint(event: PointerEvent | WheelEvent | MouseEvent): Vec2 {
-    const rect = this.element.getBoundingClientRect();
+    // Real pointer/wheel events already carry coordinates relative to the
+    // target. Using them avoids a forced layout on every input event while the
+    // DOM code overlay is being transformed each frame.
+    if (event.isTrusted && event.target === this.element) {
+      return { x: event.offsetX, y: event.offsetY };
+    }
+    // The canvas does not move during a single drag: measure once on
+    // pointerdown instead of forcing a layout on every pointermove.
+    const rect = this.dragRect ?? this.element.getBoundingClientRect();
     return { x: event.clientX - rect.left, y: event.clientY - rect.top };
   }
 
   private handlePointerDown = (event: PointerEvent): void => {
     if (event.button !== 0 && event.button !== 1) return;
+    if (this.pointers.size === 0) this.dragRect = this.element.getBoundingClientRect();
     const point = this.localPoint(event);
     this.pointers.set(event.pointerId, point);
     try {
@@ -185,6 +195,7 @@ export class CameraController {
       this.lastPointer = null;
       this.dragging = false;
       this.pinchDistance = 0;
+      this.dragRect = null;
     } else if (this.pointers.size === 1) {
       const remaining = [...this.pointers.values()][0];
       if (remaining) {

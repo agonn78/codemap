@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/codemap-dev/codemap/backend/internal/ai"
@@ -80,8 +82,110 @@ func (s *Server) handleAIDeleteModel(w http.ResponseWriter, r *http.Request) {
 	if !s.requireAI(w) {
 		return
 	}
-	s.ai.DeleteModel()
+	_ = s.ai.DeleteModel()
 	writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
+}
+
+func (s *Server) handleAIModels(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAI(w) {
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"models":   s.ai.Models(),
+		"selected": s.ai.SelectedModelID(),
+	})
+}
+
+func (s *Server) handleAIModelDownload(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAI(w) {
+		return
+	}
+	var request struct {
+		ID string `json:"id"`
+	}
+	if err := decodeOptionalJSONBody(w, r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, "corps JSON invalide")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	status, err := s.ai.DownloadModel(ctx, request.ID)
+	if err != nil {
+		s.writeAIError(w, err)
+		return
+	}
+	id := strings.TrimSpace(request.ID)
+	if id == "" {
+		id = ai.ModelID
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"id": id, "download": status})
+}
+
+func (s *Server) handleAIModelSelect(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAI(w) {
+		return
+	}
+	var request struct {
+		ID string `json:"id"`
+	}
+	if err := decodeJSONBody(w, r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, "corps JSON invalide")
+		return
+	}
+	if strings.TrimSpace(request.ID) == "" {
+		writeError(w, http.StatusBadRequest, "id du modèle requis")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	settings, err := s.ai.SelectModel(ctx, request.ID)
+	if err != nil {
+		s.writeAIError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"selected": settings.ModelID,
+		"settings": settings,
+		"status":   s.ai.Status(ctx),
+	})
+}
+
+func (s *Server) handleAIModelDelete(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAI(w) {
+		return
+	}
+	var request struct {
+		ID string `json:"id"`
+	}
+	if err := decodeOptionalJSONBody(w, r, &request); err != nil {
+		writeError(w, http.StatusBadRequest, "corps JSON invalide")
+		return
+	}
+	if err := s.ai.DeleteModel(request.ID); err != nil {
+		s.writeAIError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":   "ok",
+		"selected": s.ai.SelectedModelID(),
+	})
+}
+
+func (s *Server) handleAIHardware(w http.ResponseWriter, r *http.Request) {
+	if !s.requireAI(w) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	refresh := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("refresh")))
+	var hardware ai.HardwareInfo
+	switch refresh {
+	case "1", "true", "yes", "force":
+		hardware = s.ai.RefreshHardware(ctx)
+	default:
+		hardware = s.ai.HardwareStatus(ctx)
+	}
+	writeJSON(w, http.StatusOK, hardware)
 }
 
 func (s *Server) handleAIStartEngine(w http.ResponseWriter, r *http.Request) {
@@ -177,6 +281,8 @@ func (s *Server) writeAIError(w http.ResponseWriter, err error) {
 		status = http.StatusConflict
 	case errors.Is(err, ai.ErrFile):
 		status = http.StatusNotFound
+	case errors.Is(err, ai.ErrUnknownModel):
+		status = http.StatusNotFound
 	case errors.Is(err, ai.ErrBinary), errors.Is(err, ai.ErrEmpty):
 		status = http.StatusUnprocessableEntity
 	case errors.Is(err, ai.ErrModelMissing), errors.Is(err, ai.ErrBusy):
@@ -201,8 +307,10 @@ func aiErrorMessage(err error) string {
 		return "Fichier vide : contexte insuffisant."
 	case errors.Is(err, ai.ErrModelMissing):
 		return "Le modèle n'est pas installé. Téléchargez-le dans le panneau IA."
+	case errors.Is(err, ai.ErrUnknownModel):
+		return "Modèle IA inconnu."
 	case errors.Is(err, ai.ErrRuntimeMissing):
-		return "llama-server est introuvable. Installez llama.cpp ou renseignez son chemin dans les paramètres IA."
+		return "Le moteur IA embarqué (llama-server) est introuvable dans les emplacements attendus. Cette version peut être une compilation source/dev sans runtime. Vous pouvez aussi renseigner un chemin avancé dans les paramètres IA."
 	case errors.Is(err, ai.ErrBusy):
 		return "Une analyse IA est déjà en cours."
 	case errors.Is(err, ai.ErrEngine):
@@ -212,4 +320,17 @@ func aiErrorMessage(err error) string {
 	default:
 		return err.Error()
 	}
+}
+
+// decodeOptionalJSONBody accepts an absent body, which keeps the legacy
+// no-argument model routes working while new routes send {"id": "..."}.
+func decodeOptionalJSONBody(w http.ResponseWriter, r *http.Request, destination any) error {
+	if r.Body == nil || r.ContentLength == 0 {
+		return nil
+	}
+	err := decodeJSONBody(w, r, destination)
+	if errors.Is(err, io.EOF) {
+		return nil
+	}
+	return err
 }

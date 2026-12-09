@@ -62,8 +62,12 @@ try {
         -o $binary ./cmd/codemap
     if ($LASTEXITCODE -ne 0) { throw "go build failed" }
     if (-not $NoArchive) {
+        $runtimeArgs = @()
+        if ($env:CODEMAP_AI_RUNTIME_DIR) {
+            $runtimeArgs = @("-runtime-dir", $env:CODEMAP_AI_RUNTIME_DIR)
+        }
         go run ./cmd/releasepack -root .. -binary $binary -outdir ../dist `
-            -os windows -arch $arch -version $Version -commit $commit -build-date $buildDate
+            -os windows -arch $arch -version $Version -commit $commit -build-date $buildDate @runtimeArgs
         if ($LASTEXITCODE -ne 0) { throw "releasepack failed" }
     }
 } finally {

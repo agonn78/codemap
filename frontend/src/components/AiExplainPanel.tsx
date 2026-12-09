@@ -1,9 +1,14 @@
 import { useState, type ReactNode } from "react";
-import type { AIFacts, AISettings } from "../types";
+import type { AIBackend, AIFacts, AISettings } from "../types";
 import type { AIController } from "../features/ai/useAI";
 import { formatBytes, formatNumber } from "../utils/format";
 import { CloseIcon, SparklesIcon } from "./icons";
 import { AiMarkdown } from "./AiMarkdown";
+import { AiEngineCard } from "./AiEngineCard";
+import { AiHardwarePanel } from "./AiHardwarePanel";
+import { AiMetrics } from "./AiMetrics";
+import { AiModelsManager } from "./AiModelsManager";
+import { formatBackend } from "./AiShared";
 import styles from "./AiExplainPanel.module.css";
 
 export interface AiExplainPanelProps {
@@ -21,13 +26,19 @@ export function AiExplainPanel(props: AiExplainPanelProps): ReactNode {
   const status = controller.status;
   const model = status?.model;
   const engine = status?.engine;
-  const download = model?.download;
+  const hardware = status?.hardware ?? null;
   const ready = controller.isReady;
-  const downloading = download?.state === "downloading" || download?.state === "verifying";
-  const percent =
-    download && download.total > 0
-      ? Math.min(100, Math.round((download.bytes / download.total) * 100))
-      : 0;
+  const settings = status?.settings;
+  const recommended = hardware?.recommendedBackend ?? engine?.backend;
+  const liveMessage = controller.streaming
+    ? controller.text
+      ? "Réponse locale en cours."
+      : "Analyse locale en cours."
+    : controller.done
+      ? controller.done.cached
+        ? "Explication disponible en cache."
+        : "Explication générée."
+      : "";
 
   return (
     <aside className={styles.panel} aria-label="AI Explain">
@@ -55,11 +66,20 @@ export function AiExplainPanel(props: AiExplainPanelProps): ReactNode {
       </header>
 
       <div className={styles.scroll}>
+        <div className={styles.srOnly} role="status" aria-live="polite">
+          {liveMessage}
+        </div>
+
         {!status && controller.statusLoading ? (
           <div className={styles.state}>Lecture de l'état du moteur IA…</div>
         ) : null}
         {controller.statusError && !status ? (
           <div className={styles.error}>{controller.statusError}</div>
+        ) : null}
+        {controller.error && !ready ? (
+          <div className={styles.error} role="alert">
+            {controller.error}
+          </div>
         ) : null}
 
         <section className={styles.fileCard}>
@@ -70,73 +90,79 @@ export function AiExplainPanel(props: AiExplainPanelProps): ReactNode {
           ) : null}
         </section>
 
-        {model && !model.present && !model.external ? (
-          <section className={styles.setup} aria-label="Installation du modèle">
-            <h3>Modèle non installé</h3>
-            <p>
-              {model.displayName} · {formatBytes(model.expectedSize)}. Téléchargement
-              depuis Hugging Face, une seule fois. Fonctionne hors ligne ensuite.
-            </p>
-            {downloading ? (
-              <>
-                <div className={styles.progressTrack} aria-label="Progression du téléchargement">
-                  <span style={{ width: percent + "%" }} />
-                </div>
-                <div className={styles.progressMeta}>
-                  <span>
-                    {download?.state === "verifying"
-                      ? "Vérification SHA-256…"
-                      : formatBytes(download?.bytes ?? 0) + " / " + formatBytes(download?.total ?? 0)}
-                  </span>
-                  <span>{percent} %</span>
-                </div>
-                <button type="button" className={styles.secondary} onClick={() => void controller.cancelDownload()}>
-                  Annuler le téléchargement
-                </button>
-              </>
-            ) : (
-              <button type="button" className={styles.primary} onClick={() => void controller.downloadModel()}>
-                Télécharger le modèle ({formatBytes(model.expectedSize)})
-              </button>
-            )}
-            {download?.state === "error" ? (
-              <p className={styles.errorText}>{download.error ?? "Téléchargement impossible."}</p>
-            ) : null}
-            <p className={styles.pathNote} title={model.path}>{model.path}</p>
-          </section>
-        ) : null}
-
         {engine && !engine.available ? (
-          <section className={styles.setup} aria-label="Installation du moteur">
-            <h3>Moteur llama.cpp introuvable</h3>
+          <section className={styles.setup} aria-label="Moteur local indisponible">
+            <h3>Moteur fourni par CodeMap</h3>
             <p>
-              AI Explain utilise <code>llama-server</code> en local. Installez
-              llama.cpp, ajoutez <code>llama-server</code> au PATH, ou indiquez son
-              chemin ci-dessous. Aucun binaire n'est téléchargé automatiquement.
+              CodeMap fournit le moteur d'inférence local. Aucune installation
+              manuelle n'est nécessaire. Le moteur n'a pas été trouvé à
+              l'emplacement attendu ; le modèle et l'inférence restent locaux.
             </p>
+            <div className={styles.diagGrid}>
+              <span className={styles.diagLabel}>Chemin recherché</span>
+              <code className={styles.diagValue} title={engine.path ?? settings?.runtimePath}>
+                {engine.path || settings?.runtimePath || "—"}
+              </code>
+              <span className={styles.diagLabel}>Backend sélectionné</span>
+              <span className={styles.diagValue}>
+                {formatBackend(settings?.backend)}
+                {recommended ? " · recommandé " + formatBackend(recommended) : ""}
+              </span>
+            </div>
+            {engine.lastError ? (
+              <p className={styles.errorText} title={engine.lastError}>
+                Diagnostic : {engine.lastError}
+              </p>
+            ) : null}
+            {engine.logTail ? (
+              <details className={styles.diagnostic}>
+                <summary>Journal du moteur</summary>
+                <pre>{engine.logTail}</pre>
+              </details>
+            ) : null}
             <label className={styles.field}>
-              <span>Chemin de llama-server</span>
+              <span>Chemin du moteur (avancé)</span>
               <input
                 value={runtimePath}
                 onChange={(event) => setRuntimePath(event.target.value)}
-                placeholder="/opt/homebrew/bin/llama-server"
+                placeholder={settings?.runtimePath || "llama-server ou chemin absolu"}
                 spellCheck={false}
               />
             </label>
             <button
               type="button"
               className={styles.secondary}
-              disabled={!status || !runtimePath.trim()}
+              disabled={!settings || !runtimePath.trim() || controller.saving}
               onClick={() => {
-                if (!status) return;
-                void controller.saveSettings({ ...status.settings, runtimePath: runtimePath.trim() });
+                if (!settings) return;
+                void controller.saveSettings({ ...settings, runtimePath: runtimePath.trim() });
               }}
             >
               Enregistrer le chemin
             </button>
-            {engine.lastError ? <p className={styles.errorText}>{engine.lastError}</p> : null}
           </section>
         ) : null}
+
+        {status ? (
+          <AiEngineCard
+            status={status}
+            busy={controller.engineBusy}
+            onLoad={() => void controller.startEngine()}
+            onUnload={() => void controller.stopEngine()}
+          />
+        ) : null}
+
+        <AiHardwarePanel
+          hardware={hardware}
+          busy={controller.hardwareBusy}
+          onRefresh={() => void controller.refreshHardware()}
+        />
+
+        {status ? (
+          <AiModelsManager status={status} controller={controller} />
+        ) : null}
+
+        {engine ? <AiMetrics engine={engine} /> : null}
 
         {ready ? (
           <section className={styles.result} aria-label="Explication IA">
@@ -175,7 +201,12 @@ export function AiExplainPanel(props: AiExplainPanelProps): ReactNode {
                   </button>
                 ) : null}
                 {!engine?.external && engine?.modelLoaded ? (
-                  <button type="button" className={styles.secondary} onClick={() => void controller.stopEngine()}>
+                  <button
+                    type="button"
+                    className={styles.secondary}
+                    onClick={() => void controller.stopEngine()}
+                    disabled={controller.engineBusy}
+                  >
                     Décharger
                   </button>
                 ) : null}
@@ -203,7 +234,7 @@ export function AiExplainPanel(props: AiExplainPanelProps): ReactNode {
             ) : null}
 
             {controller.streaming && !controller.text ? (
-              <div className={styles.state}>
+              <div className={styles.state} role="status" aria-live="polite">
                 <span className={styles.spinner} aria-hidden="true" />
                 {controller.status?.engine.state === "starting"
                   ? "Chargement du modèle local…"
@@ -233,9 +264,9 @@ export function AiExplainPanel(props: AiExplainPanelProps): ReactNode {
             <SettingsForm
               key={JSON.stringify(status.settings)}
               settings={status.settings}
+              recommendedBackend={recommended}
               saving={controller.saving}
-              runtimePath={status.settings.runtimePath}
-              onSave={(settings) => void controller.saveSettings(settings)}
+              onSave={(next) => void controller.saveSettings(next)}
             />
             <div className={styles.settingsFoot}>
               <span>{formatNumber(status.cache.entries)} résultat(s) en cache</span>
@@ -301,9 +332,17 @@ function FactsView(props: { readonly facts: AIFacts }): ReactNode {
   );
 }
 
+const BACKEND_OPTIONS: ReadonlyArray<{ readonly value: AIBackend; readonly label: string }> = [
+  { value: "auto", label: "Auto" },
+  { value: "cpu", label: "CPU" },
+  { value: "cuda", label: "CUDA" },
+  { value: "vulkan", label: "Vulkan" },
+  { value: "metal", label: "Metal" },
+];
+
 function SettingsForm(props: {
   readonly settings: AISettings;
-  readonly runtimePath: string;
+  readonly recommendedBackend?: string;
   readonly saving: boolean;
   readonly onSave: (settings: AISettings) => void;
 }): ReactNode {
@@ -312,20 +351,36 @@ function SettingsForm(props: {
   const [contextSize, setContextSize] = useState(String(props.settings.contextSize));
   const [threads, setThreads] = useState(String(props.settings.threads));
   const [idle, setIdle] = useState(String(props.settings.idleUnloadSeconds));
-  const [runtime, setRuntime] = useState(props.runtimePath);
+  const [runtime, setRuntime] = useState(props.settings.runtimePath ?? "");
+  const [backend, setBackend] = useState<AIBackend>(props.settings.backend ?? "auto");
+  const [gpuLayers, setGpuLayers] = useState(String(props.settings.gpuLayers ?? -1));
+  const [batchSize, setBatchSize] = useState(String(props.settings.batchSize ?? 512));
+  const [ubatchSize, setUbatchSize] = useState(String(props.settings.ubatchSize ?? 256));
+  const [mmap, setMmap] = useState(props.settings.mmap ?? true);
+  const [flashAttention, setFlashAttention] = useState(
+    props.settings.flashAttention ?? false,
+  );
+
   return (
     <form
       className={styles.settingsGrid}
       onSubmit={(event) => {
         event.preventDefault();
         props.onSave({
+          ...props.settings,
+          modelId: props.settings.modelId ?? "",
           temperature: Number(temperature),
-          topP: props.settings.topP,
           maxTokens: Number(maxTokens),
           contextSize: Number(contextSize),
           threads: Number(threads),
           idleUnloadSeconds: Number(idle),
           runtimePath: runtime.trim(),
+          backend,
+          gpuLayers: Number(gpuLayers),
+          batchSize: Number(batchSize),
+          ubatchSize: Number(ubatchSize),
+          mmap,
+          flashAttention,
         });
       }}
     >
@@ -345,14 +400,53 @@ function SettingsForm(props: {
         <span>Threads (0 = auto)</span>
         <input type="number" min={0} max={64} value={threads} onChange={(event) => setThreads(event.target.value)} />
       </label>
+
+      <label>
+        <span>Backend</span>
+        <select value={backend} onChange={(event) => setBackend(event.target.value as AIBackend)}>
+          {BACKEND_OPTIONS.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        <span>Couches GPU (-1 = auto)</span>
+        <input type="number" min={-1} max={999} value={gpuLayers} onChange={(event) => setGpuLayers(event.target.value)} />
+      </label>
+      <label>
+        <span>Batch</span>
+        <input type="number" min={1} max={8192} step={32} value={batchSize} onChange={(event) => setBatchSize(event.target.value)} />
+      </label>
+      <label>
+        <span>Micro-batch</span>
+        <input type="number" min={1} max={4096} step={32} value={ubatchSize} onChange={(event) => setUbatchSize(event.target.value)} />
+      </label>
       <label>
         <span>Déchargement (s)</span>
         <input type="number" min={0} max={3600} step={30} value={idle} onChange={(event) => setIdle(event.target.value)} />
       </label>
+
+      <label className={styles.checkRow}>
+        <input type="checkbox" checked={mmap} onChange={(event) => setMmap(event.target.checked)} />
+        <span>mmap</span>
+      </label>
+      <label className={styles.checkRow}>
+        <input type="checkbox" checked={flashAttention} onChange={(event) => setFlashAttention(event.target.checked)} />
+        <span>Flash attention</span>
+      </label>
+
       <label className={styles.wide}>
-        <span>llama-server</span>
+        <span>Moteur (avancé)</span>
         <input value={runtime} onChange={(event) => setRuntime(event.target.value)} spellCheck={false} placeholder="llama-server ou chemin absolu" />
       </label>
+      {props.recommendedBackend ? (
+        <p className={styles.settingsNote}>
+          Backend recommandé par le matériel : {formatBackend(props.recommendedBackend)}.
+          La sélection n'est pas validée automatiquement.
+        </p>
+      ) : null}
       <button type="submit" className={styles.primary} disabled={props.saving}>
         {props.saving ? "Enregistrement…" : "Enregistrer les paramètres"}
       </button>

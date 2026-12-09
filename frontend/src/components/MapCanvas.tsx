@@ -18,6 +18,7 @@ export interface MapCanvasProps {
   readonly onLayout: (layout: LayoutResult, dataset: CodeMapDataset) => void;
   readonly onLayoutStatus: (busy: boolean) => void;
   readonly onActivate: (selection: MapSelection, target: { x: number; y: number; zoom: number }) => void;
+  readonly onAutoFocus?: (fileId: string | null) => void;
   readonly onError: (message: string) => void;
   readonly onEngineReady: (engine: MapEngine | null) => void;
 }
@@ -44,6 +45,7 @@ export function MapCanvas(props: MapCanvasProps): ReactNode {
       onLayout: (layout, dataset) => callbacksRef.current.onLayout(layout, dataset),
       onLayoutStatus: (busy) => callbacksRef.current.onLayoutStatus(busy),
       onActivate: (selection, target) => callbacksRef.current.onActivate(selection, target),
+      onAutoFocus: (fileId) => callbacksRef.current.onAutoFocus?.(fileId),
       onError: (message) => callbacksRef.current.onError(message),
     }, { instancedFiles });
     engineRef.current = engine;

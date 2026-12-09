@@ -8,16 +8,20 @@
 .item {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 10px;
   width: 100%;
-  padding: 7px 8px;
+  padding: 8px 9px;
   text-align: left;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
 }
 
-.item:hover,
-.active {
+.item:hover {
   background: var(--surface-hover);
+}
+
+.active {
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 
 .icon {

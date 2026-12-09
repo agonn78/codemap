@@ -537,3 +537,73 @@ même si le navigateur reste sous 350 Mo après GC dans ce profil.
   relancer une inférence sur un fichier inchangé.
 - Une seule inférence à la fois. Aucun budget CPU publié à ce jour : les temps
   dépendent du processeur, du modèle et du nombre de tokens.
+
+## Mission 017 — navigation 60 fps (décembre 2026)
+
+Objectif : supprimer les micro-saccades pendant le pan et le zoom, pas seulement
+améliorer une moyenne.
+
+### Changements structurants
+
+- **Espace monde** : la grille, les contours de dossiers et les remplissages
+  vivent désormais dans le conteneur monde. Un pan ne reconstruit plus aucune
+  géométrie, il ne fait que déplacer le conteneur.
+- **Labels** : ancrés à l'écran, ils sont translatés avec la caméra pendant un
+  pan. La passe de collision/rastérisation ne s'exécute qu'au repos, ou à 5 Hz
+  pendant un zoom (les labels sont masqués entre deux passes).
+- **Overlay de code** : le choix et le tri des tuiles lisibles sont mis en cache
+  (8 Hz ou 140 px de déplacement) ; entre deux scans, les surfaces DOM sont
+  translatées. Les allocations et le tri par frame disparaissent.
+- **Snapshots hors React** : `MapSnapshotStore` + `useSyncExternalStore` ;
+  seuls le HUD, la mini-carte, le badge et les diagnostics se re-rendent à
+  4 Hz. L'application entière n'est plus re-rendue pendant la navigation.
+- **Entrées** : `offsetX/offsetY` pour les événements fiables, rectangle mesuré
+  une fois par drag, survol limité à un hit-test par frame. Plus de
+  `getBoundingClientRect` ni de layout forcé au rythme des événements.
+- **Composition** : `backdrop-filter` désactivé pendant le mouvement et restauré
+  220 ms après l'arrêt ; MSAA désactivé ; textures de labels à la densité réelle
+  de l'écran.
+- **Résolution adaptative** : sur un écran HiDPI, une série de frames > 18,5 ms
+  réduit la résolution de rendu par paliers de 0,25 (plancher 1×). La densité
+  native revient au repos.
+- **Diagnostics** : `?perf=1` affiche p99, max, frames > 16,7/33 ms, long tasks,
+  résolution et coût par phase (`cull`, `screen`, `labels`, `overlay`, code,
+  snapshot).
+
+### Mesures (Playwright Chromium headless, 1440 × 900, DPR 1)
+
+| Dataset | Pan p95 | Pan p99 | Pan max | Frames > 20 ms |
+| --- | ---: | ---: | ---: | ---: |
+| 10 000 | 17,1 ms | 17,7 ms | 17,9 ms | 0 / 115 |
+| 100 000 instancié | 17,2 ms | 18,4 ms | 18,5 ms | 0 / 115 |
+| 500 000 instancié | 17,8 ms | 19,7 ms | 20,8 ms | 1 / 115 |
+
+La mesure de drag pointeur du test 10k donne p99 17,8 ms. Le repos headless
+mesure 19–24 ms de p99 (ordonnancement de l'onglet) : il ne représente pas la
+fluidité perçue sur un écran réel. Les mesures sont très sensibles à la charge de
+la machine : des séries ultérieures avec plusieurs serveurs et un Chromium réel
+ouverts ont donné p99 24–28 ms à 100k, avec p95 17–21 ms et **toujours 0 frame
+> 33 ms**. Les phases JS mesurées (cull, screen, labels, overlay) restent sous
+1 ms ; l’essentiel de l’écart vient de l’ordonnancement/compositeur headless.
+Le budget cible à vérifier sur la machine de référence est **p99 ≤ 16,7 ms et
+zéro frame > 33 ms** avec `?perf=1`.
+
+## Moteur IA local — première validation CPU
+
+Mesure locale Linux amd64 (Intel Core i5-13500T, AVX2, 15 Go de RAM), runtime
+officiel llama.cpp `b13083` (build 13083, commit `866dc60a3`), modèle
+`Qwen3.5-2B-Q5_K_M.gguf` (1,34 Gio), contexte 8192, `-np 1`, 6 threads, sans GPU.
+
+| Métrique | Valeur |
+| --- | ---: |
+| Chargement du modèle jusqu'à `/health` | **0,59 s** |
+| Prompt processing (≈2 010 tokens) | **185 tokens/s** |
+| Génération | **24,4 tokens/s** |
+| Premier token, prompt de ≈2 000 tokens | **14,5 s** (TTFT) |
+| RSS du processus llama-server | **1,73 Go** |
+| VRAM | 0 (backend CPU, aucun GPU détecté) |
+
+Ces chiffres valident le chemin CPU uniquement. **Aucune accélération CUDA,
+Vulkan ou Metal n'est déclarée validée** : elle dépend du GPU, du pilote et du
+runtime packagé. Le HUD AI affiche le backend *sélectionné* et le matériel
+détecté, pas une promesse de performance.

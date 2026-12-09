@@ -25,10 +25,11 @@ les rectangles de la carte**, avec une surface de lecture CodeMirror intégrée.
 - **Git Intelligence** : branche/HEAD, ahead/behind, fichiers modifiés/ajoutés/supprimés/non suivis, commits récents et diff index/travail dans le panneau. La carte peut être colorée par état Git.
 - **Couleurs et légende** : modes langage, taille, âge et Git, légende interactive (`L`).
 - **Notes et favoris** : épingler un fichier/dossier, notes locales par élément et fichiers récents dans la palette `⌘K`.
-- **AI Explain (expérimental)** : explication locale d'un fichier en français (résumé, fonctionnement, responsabilités, dépendances, architecture, points importants) avec Qwen3.5-2B Q5_K_M via llama.cpp. Téléchargement du modèle à la demande, cache invalidé au moindre changement, faits statiques séparés de l'interprétation. Aucun envoi de code.
+- **AI Explain (expérimental)** : explication locale d'un fichier en français (résumé, fonctionnement, responsabilités, dépendances, architecture, points importants) avec Qwen3.5-2B Q5_K_M. Le moteur llama.cpp est **fourni avec CodeMap** (runtime embarqué par plateforme/backend), détecte le matériel, sélectionne CPU/CUDA/Vulkan/Metal, gère plusieurs GGUF locaux et affiche latence, tokens/s, RAM/VRAM. Le modèle se télécharge à la demande avec SHA-256 ; cache invalidé au moindre changement ; faits statiques séparés de l'interprétation. Aucun envoi de code.
 - **AI Live Observatory (v1)** : démarrer une session Live, déclarer manuellement un ou plusieurs agents (OpenCode, Claude, Codex…), suivre les fichiers modifiés, les impulsions de la carte, la timeline horodatée, les diffs ajout/suppression, la pause et le replay. Aucune détection automatique, aucune télémétrie, aucune modification du projet. **Expérimental.**
 - **Très grandes cartes** : 100 000 à 500 000 fichiers, layout incrémental stable, calcul en Web Worker, rendu différentiel.
 - **Code dans la carte** : snippets colorés par langage dès que la tuile est lisible, numéros de ligne au zoom, et **micro-aperçus** (1 à 4 lignes à 5–6 px) sur les tuiles trop petites pour un snippet normal. Fenêtres de lecture indépendantes (4 visibles, 8 ouvertes) avec défilement, recherche dans le fichier, redimensionnement par les quatre coins, déplacement par l'en-tête, minimisation dans un dock, restauration, disposition côte à côte, **comparaison ligne à ligne** (MergeView, ajouts/suppressions surlignés), persistance de session, taille mémorisée, bouton « Ajuster à la tuile », double-clic de l'en-tête pour réinitialiser, voile arrière réglable et agrandissement. Un double-clic ouvre la lecture ; fermer la carte conserve la sélection.
+- **Focus au zoom** : lorsqu'un fichier devient lisible à l'écran (≈ 420 × 300 px), il est sélectionné et une fenêtre de lecture éphémère s'ouvre après un court maintien ; elle se scrolle immédiatement et se referme en dézoomant. Les fenêtres ouvertes manuellement sont conservées.
 - **Navigation** : fil d'Ariane cliquable, historique précédent/suivant (Alt+←/→ ou ⌘[ / ⌘]), déplacement clavier (flèches ou WASD/ZQSD, Maj pour accélérer), zoom clavier (+/− ou Page↑/↓), accueil, restauration de caméra par projet.
 - **macOS et trackpad** : deux doigts déplacent la carte, le pincement zoome ; comportement réglable, gestes Safari pris en charge. Mini-carte utilisable au clavier.
 - **Raccourcis et découverte** : ⌘F recherche, ⌘G résultat suivant, ⌘K palette de commandes avec favoris et fichiers récents, `?` affiche l'aide des raccourcis, Entrée lit le fichier sélectionné. Les fichiers et dossiers peuvent être épinglés depuis le panneau.
@@ -51,10 +52,13 @@ Les versions distribuables sont publiées dans les **GitHub Releases** :
 
 Télécharger la dernière version depuis
 [Releases](https://github.com/agonn78/codemap/releases), vérifier l'empreinte,
-puis suivre [docs/INSTALLATION.md](docs/INSTALLATION.md). Les binaires sont
-portables, non signés et sans mise à jour automatique. Linux ARM64 et macOS sont
-compilés par la CI mais ne sont pas publiés (pas de validation native macOS ni
-de notarisation).
+puis suivre [docs/INSTALLATION.md](docs/INSTALLATION.md). Les archives incluent
+le runtime **llama.cpp** (`runtime/cpu`, `runtime/vulkan`, `runtime/cuda`) et
+sont donc volumineuses ; le modèle Qwen se télécharge ensuite depuis l'interface.
+Les binaires sont portables, non signés et sans mise à jour automatique. Windows
+peut nécessiter le **Microsoft Visual C++ Redistributable** pour le runtime
+llama.cpp. Linux ARM64 et macOS sont compilés par la CI mais ne sont pas publiés
+(pas de validation native macOS ni de notarisation).
 
 ## Démarrer depuis les sources
 
@@ -216,6 +220,9 @@ Mesures locales (Intel Core Ultra 5 125U, 31,5 Go, Windows 11, Chrome 158) :
 - **Safari** : rendu WebGL sans MSAA, résolution plafonnée à 1,5×, `backdrop-filter` désactivé sur les panneaux, ticker arrêté après 1,2 s d'inactivité et snapshots React limités. À valider sur Safari physique.
 - **Rendu instancié** : le rendu par défaut utilise un shader WebGL et des buffers d'instances par chunk ; environ −30 % de heap à 500k. `?renderer=graphics` force l'ancien rendu Graphics (fallback WebGPU/canvas). Détails : [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
+Diagnostics de fluidité : ouvrir `http://127.0.0.1:8080/?perf=1` pour afficher
+p99, frames manquées, long tasks et coût par phase pendant un pan réel.
+
 Détails, limites et méthodologie : [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
 ## Limites connues
@@ -230,7 +237,12 @@ Détails, limites et méthodologie : [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 - Binaires **non signés** : SmartScreen peut demander une confirmation ; pas de
   mise à jour automatique.
 - **Pas d'authentification** : serveur loopback, mono-utilisateur ; ne pas
-  l'exposer sur le réseau.
+  l'exposer sur le réseau. Le serveur IA local utilise une clé API aléatoire et
+  CORS localhost, mais reste un processus local.
+- **AI Explain** : le backend CPU Linux a été validé ; CUDA, Vulkan, Metal,
+  Windows et macOS ne sont pas déclarés validés sans matériel réel. Windows
+  dépend du runtime MSVC, macOS n'est pas signé/notarisé. Le modèle pèse 1,34 Gio
+  et le runtime CUDA plusieurs centaines de Mio.
 - L'index FTS local peut contenir des extraits de fichiers sensibles ; il est
   reconstructible et ne quitte jamais la machine.
 - Coloration Terraform générique ; liens durs indistinguables d'un fichier

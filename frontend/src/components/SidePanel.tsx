@@ -3,10 +3,10 @@ import type {
   CodeMapDataset,
   CodeMapNode,
   FileKind,
-  MapSnapshot,
   ProjectSummary,
 } from "../types";
 import type { LayoutResult } from "../types/layout";
+import { MapSnapshotStore, useMapSnapshot } from "../canvas/engine/snapshotStore";
 import { fileKindCss, FILE_KIND_LABELS } from "../canvas/renderer/theme";
 import { formatBytes, formatNumber } from "../utils/format";
 import { ALT_LABEL, MOD_LABEL, REVEAL_LABEL, SHIFT_LABEL } from "../utils/platform";
@@ -26,7 +26,7 @@ export interface SidePanelProps {
   readonly open: boolean;
   readonly dataset: CodeMapDataset | null;
   readonly layout: LayoutResult | null;
-  readonly snapshot: MapSnapshot | null;
+  readonly snapshotStore: MapSnapshotStore;
   readonly selected: CodeMapNode | null;
   readonly project: ProjectSummary | null;
   readonly mode: "demo" | "project";
@@ -74,6 +74,53 @@ const KIND_ORDER: readonly FileKind[] = [
   "shell",
   "other",
 ];
+
+function DiagnosticsSection(props: {
+  readonly store: MapSnapshotStore;
+  readonly layout: LayoutResult | null;
+}): ReactNode {
+  const snapshot = useMapSnapshot(props.store);
+  return (
+    <details className={styles.section}>
+      <summary className={styles.sectionSummary}>Diagnostics</summary>
+      <Metric label="Niveau de détail" value={snapshot?.lodLabel ?? "—"} />
+      <Metric
+        label="Fichiers visibles"
+        value={
+          snapshot
+            ? formatNumber(snapshot.visibleFiles) + " / " + formatNumber(snapshot.totalFiles)
+            : "—"
+        }
+      />
+      <Metric
+        label="Dossiers visibles"
+        value={
+          snapshot
+            ? formatNumber(snapshot.visibleFolders) + " / " + formatNumber(snapshot.totalFolders)
+            : "—"
+        }
+      />
+      <Metric label="Image / s" value={snapshot ? snapshot.frameRate + " fps" : "—"} />
+      <Metric
+        label="Placement"
+        value={snapshot ? snapshot.layoutMs.toFixed(1) + " ms" : "—"}
+      />
+      <Metric
+        label="Construction GPU"
+        value={snapshot ? snapshot.buildMs.toFixed(1) + " ms" : "—"}
+      />
+      <Metric label="Stratégie" value={props.layout?.strategy ?? "—"} />
+      <Metric
+        label="Layout"
+        value={snapshot ? snapshot.layoutMode + " · " + snapshot.layoutSource : "—"}
+      />
+      <Metric
+        label="Chunks visibles"
+        value={snapshot ? snapshot.chunksVisible + " / " + snapshot.chunksTotal : "—"}
+      />
+    </details>
+  );
+}
 
 export function SidePanel(props: SidePanelProps): ReactNode {
   if (!props.open) return null;
@@ -143,59 +190,7 @@ export function SidePanel(props: SidePanelProps): ReactNode {
         ) : null}
 
         {props.showDiagnostics ? (
-        <details className={styles.section}>
-          <summary className={styles.sectionSummary}>Diagnostics</summary>
-          <Metric label="Niveau de détail" value={props.snapshot?.lodLabel ?? "—"} />
-          <Metric
-            label="Fichiers visibles"
-            value={
-              props.snapshot
-                ? formatNumber(props.snapshot.visibleFiles) +
-                  " / " +
-                  formatNumber(props.snapshot.totalFiles)
-                : "—"
-            }
-          />
-          <Metric
-            label="Dossiers visibles"
-            value={
-              props.snapshot
-                ? formatNumber(props.snapshot.visibleFolders) +
-                  " / " +
-                  formatNumber(props.snapshot.totalFolders)
-                : "—"
-            }
-          />
-          <Metric
-            label="Image / s"
-            value={props.snapshot ? props.snapshot.frameRate + " fps" : "—"}
-          />
-          <Metric
-            label="Placement"
-            value={props.snapshot ? props.snapshot.layoutMs.toFixed(1) + " ms" : "—"}
-          />
-          <Metric
-            label="Construction GPU"
-            value={props.snapshot ? props.snapshot.buildMs.toFixed(1) + " ms" : "—"}
-          />
-          <Metric label="Stratégie" value={props.layout?.strategy ?? "—"} />
-          <Metric
-            label="Layout"
-            value={
-              props.snapshot
-                ? props.snapshot.layoutMode + " · " + props.snapshot.layoutSource
-                : "—"
-            }
-          />
-          <Metric
-            label="Chunks visibles"
-            value={
-              props.snapshot
-                ? props.snapshot.chunksVisible + " / " + props.snapshot.chunksTotal
-                : "—"
-            }
-          />
-        </details>
+          <DiagnosticsSection store={props.snapshotStore} layout={props.layout} />
         ) : null}
 
         {props.showLegend ? (

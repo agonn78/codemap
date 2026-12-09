@@ -9,7 +9,9 @@ import {
 type FrameStats = {
   readonly frames: number;
   readonly p95: number;
+  readonly p99: number;
   readonly max: number;
+  readonly over16: number;
   readonly over20: number;
   readonly over33: number;
 };
@@ -17,10 +19,13 @@ type FrameStats = {
 function stats(frames: readonly number[]): FrameStats {
   const sorted = [...frames].sort((a, b) => a - b);
   const p95 = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))] ?? 0;
+  const p99 = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.99))] ?? 0;
   return {
     frames: frames.length,
     p95,
+    p99,
     max: sorted[sorted.length - 1] ?? 0,
+    over16: frames.filter((value) => value > 16.7).length,
     over20: frames.filter((value) => value > 20).length,
     over33: frames.filter((value) => value > 33).length,
   };
@@ -103,6 +108,53 @@ async function panFrames(
   return stats(frames);
 }
 
+/**
+ * Simulates a real pointer drag (down, one move per frame, up) so the measured
+ * path includes the camera input adapter, hover work and the DOM overlay.
+ */
+async function dragFrames(
+  page: import("@playwright/test").Page,
+  count = 120,
+): Promise<FrameStats> {
+  const frames = await page.evaluate(async (frameCount) => {
+    const canvas = document.querySelector<HTMLCanvasElement>("canvas.codemap-canvas");
+    if (!canvas) return [];
+    const rect = canvas.getBoundingClientRect();
+    let x = rect.left + rect.width * 0.45;
+    const y = rect.top + rect.height * 0.55;
+    const dispatch = (type: string, clientX: number, buttons: number): void => {
+      canvas.dispatchEvent(
+        new PointerEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          pointerId: 1,
+          pointerType: "mouse",
+          isPrimary: true,
+          button: type === "pointerdown" ? 0 : type === "pointerup" ? 0 : -1,
+          buttons,
+          clientX,
+          clientY: y,
+        }),
+      );
+    };
+    dispatch("pointerdown", x, 1);
+    const result: number[] = [];
+    let last = performance.now();
+    for (let index = 0; index < frameCount; index += 1) {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      x += 3;
+      if (x > rect.right - 24) x = rect.left + 24;
+      dispatch("pointermove", x, 1);
+      const now = performance.now();
+      if (index >= 5) result.push(now - last);
+      last = now;
+    }
+    dispatch("pointerup", x, 0);
+    return result;
+  }, count);
+  return stats(frames);
+}
+
 async function idleFrames(
   page: import("@playwright/test").Page,
   count = 60,
@@ -131,18 +183,21 @@ test.describe("@perf performances", () => {
     const beforeHeap = await heapMb(page);
     const idle = await idleFrames(page);
     const frames = await panFrames(page);
+    const drag = await dragFrames(page);
     await collectGarbage(page);
     const afterHeap = await heapMb(page);
 
     test.info().annotations.push({
       type: "perf",
-      description: JSON.stringify({ readyMs, beforeHeap, afterHeap, idle, frames }),
+      description: JSON.stringify({ readyMs, beforeHeap, afterHeap, idle, frames, drag }),
     });
-    console.info("perf 10k", { readyMs, beforeHeap, afterHeap, idle, frames });
+    console.info("perf 10k", { readyMs, beforeHeap, afterHeap, idle, frames, drag });
 
     expect(readyMs).toBeLessThan(15_000);
     expect(frames.frames).toBeGreaterThan(20);
     expect(frames.p95).toBeLessThan(50);
+    expect(drag.frames).toBeGreaterThan(20);
+    expect(drag.p95).toBeLessThan(50);
   });
 
   test("mémoire des fenêtres de lecture", async ({ page }) => {

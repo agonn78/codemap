@@ -222,4 +222,22 @@ export class Camera {
       viewportHeight: this.viewportHeight,
     };
   }
+
+  /** Fills a reusable state object; used by the render loop to avoid garbage. */
+  snapshotInto(target: MutableCameraState): MutableCameraState {
+    target.x = this.centerX;
+    target.y = this.centerY;
+    target.zoom = this.currentZoom;
+    target.viewportWidth = this.viewportWidth;
+    target.viewportHeight = this.viewportHeight;
+    return target;
+  }
+}
+
+export interface MutableCameraState {
+  x: number;
+  y: number;
+  zoom: number;
+  viewportWidth: number;
+  viewportHeight: number;
 }

@@ -72,6 +72,16 @@ export class CodeOverlayController {
   private disposed = false;
   private stamp = 0;
   private selectedId: string | null;
+  private cachedTiles: readonly CodeTile[] = [];
+  private readonly tileCamera = {
+    x: Number.NaN,
+    y: Number.NaN,
+    zoom: Number.NaN,
+    width: 0,
+    height: 0,
+  };
+  private lastTileScanAt = 0;
+  private tileScanDirty = true;
   private updates = 0;
   private lastUpdateMs = 0;
   private fetchBatches = 0;
@@ -116,6 +126,7 @@ export class CodeOverlayController {
     this.cache.clear();
     this.highlights.clear();
     this.failedAt.clear();
+    this.tileScanDirty = true;
     this.windows.setDataset(dataset);
     this.refresh();
   }
@@ -123,6 +134,7 @@ export class CodeOverlayController {
   setSelected(id: string | null): void {
     if (this.selectedId === id) return;
     this.selectedId = id;
+    this.tileScanDirty = true;
     this.windows.setSelected(id);
     this.refresh();
   }
@@ -134,6 +146,11 @@ export class CodeOverlayController {
 
   setActivated(id: string | null): void {
     this.windows.setActivated(id);
+  }
+
+  /** Ephemeral reading window opened by zoom auto-focus. */
+  setAutoFocus(id: string | null): void {
+    this.windows.setAutoActivated(id);
   }
 
   revealLine(line: number): void {
@@ -212,18 +229,14 @@ export class CodeOverlayController {
 
   private applyFrame(frame: MapFrame): void {
     const selectStarted = performance.now();
-    const camera = frame.camera;
     const cap = frame.files.length > 40 ? 18 : MAX_SURFACES;
-    const tiles = selectCodeTiles(frame.files, camera, {
-      selectedId: this.selectedId,
-      maxSurfaces: cap + 1,
-    });
+    const tiles = this.tilesForFrame(frame, cap);
 
     this.selectMs = performance.now() - selectStarted;
     const staticStarted = performance.now();
     this.renderBudget = 3;
     this.needsFill = false;
-    this.renderStatic(tiles.slice(0, cap));
+    this.renderStatic(tiles, cap);
     this.staticMs = performance.now() - staticStarted;
     if (this.needsFill && !this.fillScheduled) {
       this.fillScheduled = true;
@@ -267,11 +280,67 @@ export class CodeOverlayController {
     this.windows.resetLayout();
   }
 
-  private renderStatic(tiles: readonly CodeTile[]): void {
-    this.ensureSurfaceCount(tiles.length);
+  /**
+   * A pan does not change which tiles are readable, only where they are. The
+   * selection/sort pass therefore runs at <= 8 Hz and the cached tiles are
+   * translated between scans. This removes thousands of allocations per second
+   * while keeping the DOM surfaces glued to the camera.
+   */
+  private tilesForFrame(frame: MapFrame, cap: number): readonly CodeTile[] {
+    const camera = frame.camera;
+    const now = performance.now();
+    const zoom = camera.zoom;
+    const zoomChanged =
+      !Number.isFinite(this.tileCamera.zoom) || Math.abs(zoom - this.tileCamera.zoom) > zoom * 0.0005;
+    const resized =
+      this.tileCamera.width !== camera.viewportWidth ||
+      this.tileCamera.height !== camera.viewportHeight;
+    const moved =
+      (Math.abs(camera.x - this.tileCamera.x) + Math.abs(camera.y - this.tileCamera.y)) * zoom;
+
+    if (
+      this.tileScanDirty ||
+      zoomChanged ||
+      resized ||
+      now - this.lastTileScanAt >= 120 ||
+      moved >= 140
+    ) {
+      this.cachedTiles = selectCodeTiles(frame.files, camera, {
+        selectedId: this.selectedId,
+        maxSurfaces: cap + 1,
+      });
+      this.tileCamera.x = camera.x;
+      this.tileCamera.y = camera.y;
+      this.tileCamera.zoom = zoom;
+      this.tileCamera.width = camera.viewportWidth;
+      this.tileCamera.height = camera.viewportHeight;
+      this.lastTileScanAt = now;
+      this.tileScanDirty = false;
+      return this.cachedTiles;
+    }
+
+    const dx = (this.tileCamera.x - camera.x) * zoom;
+    const dy = (this.tileCamera.y - camera.y) * zoom;
+    if (dx !== 0 || dy !== 0) {
+      for (const tile of this.cachedTiles) {
+        const mutable = tile as { x: number; y: number };
+        mutable.x += dx;
+        mutable.y += dy;
+      }
+      this.tileCamera.x = camera.x;
+      this.tileCamera.y = camera.y;
+    }
+    return this.cachedTiles;
+  }
+
+  private renderStatic(tiles: readonly CodeTile[], limit = tiles.length): void {
+    const visibleCount = Math.min(limit, tiles.length);
+    this.ensureSurfaceCount(visibleCount);
     const assignment = new Map<Surface, CodeTile>();
     const used = new Set<Surface>();
-    for (const tile of tiles) {
+    for (let index = 0; index < visibleCount; index += 1) {
+      const tile = tiles[index];
+      if (!tile) continue;
       let surface = this.surfaces.find(
         (candidate) => !used.has(candidate) && candidate.fileId === tile.id,
       );

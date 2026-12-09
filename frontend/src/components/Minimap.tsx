@@ -1,13 +1,14 @@
 import { useEffect, useRef, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import type { LayoutResult } from "../types/layout";
-import type { MapSnapshot, Rect } from "../types";
+import type { Rect } from "../types";
+import { MapSnapshotStore, useMapSnapshot } from "../canvas/engine/snapshotStore";
 import { CloseIcon } from "./icons";
 import { folderAccent } from "../canvas/renderer/theme";
 import styles from "./Minimap.module.css";
 
 export interface MinimapProps {
   readonly layout: LayoutResult | null;
-  readonly snapshot: MapSnapshot | null;
+  readonly snapshotStore: MapSnapshotStore;
   readonly onNavigate: (worldX: number, worldY: number) => void;
   readonly onHide: () => void;
 }
@@ -42,6 +43,7 @@ function toCanvas(bounds: Rect, mapping: Mapping, x: number, y: number): { x: nu
 }
 
 export function Minimap(props: MinimapProps): ReactNode {
+  const snapshot = useMapSnapshot(props.snapshotStore);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const draggingRef = useRef(false);
   const mappingRef = useRef<Mapping | null>(null);
@@ -92,7 +94,7 @@ export function Minimap(props: MinimapProps): ReactNode {
       }
     }
 
-    const viewport = props.snapshot?.viewportWorld;
+    const viewport = snapshot?.viewportWorld;
     if (viewport) {
       const point = toCanvas(bounds, mapping, viewport.x, viewport.y);
       const width = Math.max(2, viewport.width * mapping.scale);
@@ -103,12 +105,12 @@ export function Minimap(props: MinimapProps): ReactNode {
       ctx.fillRect(point.x, point.y, width, height);
       ctx.strokeRect(point.x + 0.5, point.y + 0.5, width - 1, height - 1);
     }
-  }, [props.layout, props.snapshot]);
+  }, [props.layout, snapshot]);
 
   const navigateByKeyboard = (dx: number, dy: number): void => {
     const bounds = boundsRef.current;
     if (!bounds) return;
-    const viewport = props.snapshot?.viewportWorld;
+    const viewport = snapshot?.viewportWorld;
     const centerX = viewport ? viewport.x + viewport.width / 2 : bounds.x + bounds.width / 2;
     const centerY = viewport ? viewport.y + viewport.height / 2 : bounds.y + bounds.height / 2;
     const stepX = (viewport?.width ?? bounds.width * 0.3) * 0.5;
@@ -131,12 +133,12 @@ export function Minimap(props: MinimapProps): ReactNode {
   };
 
   return (
-    <div className={styles.wrap}>
+    <div className={styles.wrap} data-codemap-blur="true">
       <div className={styles.head}>
         <span>Vue d'ensemble</span>
         <div className={styles.headRight}>
           <span className={styles.ratio}>
-            {props.snapshot ? Math.round(props.snapshot.camera.zoom * 100) + " %" : "—"}
+            {snapshot ? Math.round(snapshot.camera.zoom * 100) + " %" : "—"}
           </span>
           <button
             type="button"

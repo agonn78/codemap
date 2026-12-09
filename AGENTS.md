@@ -92,7 +92,7 @@ syntaxique et la lecture inline. Aucun code n'est envoyé à un service externe.
 | Couche | Technologies |
 | --- | --- |
 | Frontend | React 19.3, TypeScript 5.9 strict, Vite 8, PixiJS 8.23, CodeMirror 6, CSS Modules |
-| Backend | Go 1.27, `net/http`, `gorilla/websocket`, `fsnotify`, `modernc.org/sqlite` (pur Go), `embed.FS` |
+| Backend | Go 1.27 sans CGO, `net/http`, `gorilla/websocket`, `fsnotify`, `modernc.org/sqlite` (pur Go), `embed.FS`, runtime `llama-server` en processus enfant |
 | Données | SQLite préférences/projets + base d'index séparée FTS5/intelligence |
 | Tests | Vitest 5, `go test`, `go vet`, `go test -race` (Linux) |
 | Build | `npm run build` → `backend/internal/webui/dist`, binaire Go unique |
@@ -249,13 +249,24 @@ Deux LOD complémentaires :
 ### 3.10 AI Explain (v1, expérimentale)
 
 - Action **Expliquer avec l'IA** dans le panneau d'un fichier ; panneau flottant
-  AI Explain (streaming SSE), réglages et état du moteur.
+  AI Explain (streaming SSE), état matériel, gestion des modèles, métriques et
+  réglages.
 - Modèle Qwen3.5-2B Q5_K_M (unsloth/Qwen3.5-2B-GGUF), fichier
   1 435 238 656 octets, SHA-256 vérifié, téléchargé à la demande dans
-  <données>/models/ et utilisable hors ligne.
-- Moteur llama-server (llama.cpp) externe, détecté dans le réglage IA, le PATH
-  ou <données>/runtime/. Démarrage à la demande sur un port loopback, arrêt
-  après inactivité (300 s par défaut). Pas de CGO ni de binaire embarqué.
+  <données>/models/ et utilisable hors ligne. D'autres GGUF locaux sont listés,
+  sélectionnables et supprimables.
+- **Moteur llama.cpp fourni avec CodeMap** : runtime `llama-server` épinglé
+  (b13083) et vérifié par SHA-256, packagé par plateforme/backend dans
+  `runtime/<backend>/` à côté du binaire ou dans `<données>/runtime/`. Le
+  processus est lancé sans CGO, avec détection CPU/AVX2/AVX512, NVIDIA, Vulkan
+  et Metal, sélection auto du backend recommandé, fallback CPU, répertoire de
+  travail et chemins de bibliothèques du runtime. Arrêt après inactivité
+  (300 s par défaut). Les backends GPU ne sont pas déclarés validés par la
+  simple détection.
+- Démarrage durci : `--offline`, `--no-ui`, clé API aléatoire en mémoire
+  (`Authorization: Bearer`), CORS localhost, un seul slot `-np 1`, contexte
+  explicite, `-ngl auto`, batch/ubatch, mmap/flash réglables, `--jinja` avec
+  fallback. CORS/API key empêchent les pages web locales d'abuser du serveur.
 - Le prompt est en français et structuré ; les symboles, imports et dépendances
   CodeMap sont fournis comme faits statiques, séparés dans l'UI du texte du
   modèle. Consigne stricte de ne pas inventer et de signaler les limites.
@@ -264,9 +275,9 @@ Deux LOD complémentaires :
 - Contenu plafonné à 24 Kio. Cache SQLite ai_explanations par projet/fichier,
   clé contenu+taille+date, invalidé automatiquement. Une seule inférence à la
   fois.
-- Routes /api/v1/ai/* (status, settings, model download/cancel/delete, engine
-  start/stop, cache clear, explain SSE). --ai-endpoint est limité au loopback.
-  Voir docs/AI.md.
+- Routes /api/v1/ai/* (status, hardware, models list/download/select/delete,
+  settings, legacy model download/cancel/delete, engine start/stop, cache clear,
+  explain SSE). --ai-endpoint est limité au loopback. Voir docs/AI.md.
 
 ### 3.11 Recherche et intelligence
 
@@ -356,10 +367,11 @@ commit `c8e9960`. Re-vérifier avant de s'appuyer sur ce tableau.
 - **Relations (v1)** : bouton et raccourci R, couche Canvas 2D, flèches
   colorées et animées, overview agrégée, voisinage direct/indirect, panneau et
   filtres, résolution C/C++ et appariement source/en-tête. **Expérimental.**
-- **AI Explain (v1)** : explication locale en français par Qwen3.5-2B Q5_K_M
-  via llama-server, téléchargement du modèle à la demande, streaming SSE,
-  faits statiques séparés, cache invalidé par contenu, réglages d'inférence.
-  **Expérimental.**
+- **AI Explain (v1)** : explication locale en français par Qwen3.5-2B Q5_K_M,
+  runtime llama.cpp fourni/épinglé, détection matérielle, backend auto
+  CPU/CUDA/Vulkan/Metal, gestion de plusieurs GGUF, métriques tokens/s-TTFT-RAM,
+  streaming SSE, faits statiques séparés, cache invalidé par contenu.
+  **Expérimental ; backend GPU non validé sans matériel réel.**
 - **Performance** : rendu instancié WebGL par défaut, chargement d'arbre par
   pool, labels/spatial caches, suspension CodeMirror, tests `@perf` 10k/100k/500k.
 - **Qualité** : Playwright Chromium + WebKit, audits axe (aucune violation
@@ -431,7 +443,7 @@ commit `c8e9960`. Re-vérifier avant de s'appuyer sur ce tableau.
 | CodeMirror sans `defaultKeymap` (flèches/PageUp) | `readingSurface.ts` |
 | Graphe de dépendances construit tout le projet par requête | `DependencyGraph` → `AllImports` |
 | Comparaison diff historique par fichier non disponible | `observatory` v1 |
-| AI Explain : `llama-server` doit être installé et le modèle téléchargé | runtime externe, modèle 1,34 Gio |
+| AI Explain : backends GPU/macOS/Windows non validés sur matériel réel ; modèle à télécharger (1,34 Gio) | validation CPU Linux seulement ; runtime fourni par les archives |
 | Persistance des sessions Live non implémentée | `useObservatory` en mémoire |
 | macOS Intel compilé mais non publié ; Windows ARM absent | matrice CI |
 | Documentation parfois en retard sur le code (sécurité, chiffres) | Vérifier le code |
@@ -691,6 +703,8 @@ validation.
 | 014 | Relations : includes C/C++, overview, voisinage, couche carte | Terminée (v1 expérimentale) |
 | 015 | AI Explain : Qwen local, llama.cpp, streaming, cache | Terminée (v1 expérimentale) |
 | 016 | Typographie du code : police, taille, interligne, ligatures | Terminée |
+| 017 | Moteur IA natif embarqué : runtime llama.cpp b13083, matériel, backends, modèles, métriques | v1 expérimentale, CPU Linux validé |
+| 018 | UI premium, LOD progressif par taille écran, labels ancrés, lisibilité des dossiers | Terminée |
 
 Commits de référence : `80e0107` (001–002), `9265313` (003–005), `e4a1f5a`
 (006–007), `411541a` (008), `04bd7b6` (009), `51e4f37`/`ee28b1f`/`c8e9960`
@@ -745,6 +759,26 @@ gardent leur taille LOD. Persistance ui.code* et réinitialisation globale.
 
 Édition de code, authentification, multi-utilisateur, plugins, synchronisation
 cloud, services SaaS, exécution de code du dépôt.
+
+### Mission 017 — moteur IA natif
+
+Runtime llama.cpp **b13083** épinglé et hash-vérifié, packagé par plateforme et
+backend (`runtime/cpu|vulkan|cuda|metal`), sans CGO. Détection CPU/AVX/NVIDIA/
+Vulkan/Metal, sélection auto avec fallback CPU, clé API aléatoire, `--offline
+--no-ui --cors-origins localhost -np 1`, modèles GGUF multiples, métriques
+(tokens/s génération, TTFT, RAM/VRAM). Validé en inference réelle sur Linux
+amd64 CPU uniquement ; CUDA/Vulkan/Metal/Windows/macOS restent à valider sur
+matériel. Windows officiel exige le runtime MSVC ; macOS non signé/notarisé.
+
+### Mission 018 — UI premium et LOD progressif
+
+Tokens de surface/rayons/ombres raffinés, panneau et barre supérieure
+hiérarchisés, accès AI Explain compact, recherche/menus/dialogues harmonisés.
+Carte : dossiers plus lisibles, hover/sélection accentués, LOD progressif par
+taille écran (un grand dossier révèle ses enfants et fichiers sans cran de zoom
+supplémentaire), labels ancrés au monde et reprojetés sans régénérer leurs
+textures pendant le pan/zoom. Les baselines visuelles doivent être régénérées
+sur la plateforme de référence.
 
 ---
 

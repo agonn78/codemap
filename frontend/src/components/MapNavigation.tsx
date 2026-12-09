@@ -18,7 +18,11 @@ export interface MapNavigationProps {
  */
 export function MapNavigation(props: MapNavigationProps): ReactNode {
   return (
-    <nav className={styles.bar} aria-label="Fil d'Ariane et historique de navigation">
+    <nav
+      className={styles.bar}
+      data-codemap-blur="true"
+      aria-label="Fil d'Ariane et historique de navigation"
+    >
       <div className={styles.history}>
         <button
           type="button"

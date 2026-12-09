@@ -106,3 +106,42 @@ après.
 - Raccourcis CodeMirror standards (flèches/PageUp) absents du lecteur.
 - Palette de langages proche pour certains kinds (PHP/CSS/Terraform).
 - Diagnostic de rendu encore présent (replié) pour les développeurs.
+## Mission 018 — interface premium et LOD progressif (décembre 2026)
+
+Cette passe conserve la carte comme écran principal. Elle raffine les tokens, la
+hiérarchie et la lisibilité sans ajouter de tableau de bord ni d'effet décoratif.
+
+### Identité visuelle
+
+- Palette sombre légèrement bleutée, surfaces hiérarchisées, bordures plus fines,
+  ombres discrètes et rayonnements internes (`--shadow-*`, `--radius-*`).
+- Thème clair aligné sur les mêmes niveaux de surface et de contraste.
+- Typographie UI resserrée, titres de section avec repère accentué, boutons et
+  champs avec états hover/actif/focus cohérents.
+- Transitions courtes sur menus, panneaux et dialogues, désactivées par
+  `prefers-reduced-motion`.
+
+### Carte
+
+- Dossiers plus lisibles : en-têtes renforcés, opacité dégressive avec la
+  profondeur, contours adaptés au zoom.
+- Survol : voile accentué + contour ; sélection : liseré accent 2 px + halo.
+- Couleurs de langage rééquilibrées, labels de fichiers légèrement agrandis.
+- **LOD progressif par taille écran** : un dossier assez grand révèle ses
+  enfants avant le seuil global de zoom ; quand il devient vraiment lisible, ses
+  fichiers apparaissent aussi. Les grands dossiers ne sont donc plus des zones
+  vides qu'il faut zoomer « encore un cran ».
+- **Labels ancrés au monde** : ils sont reprojetés chaque frame depuis leur
+  ancre, restent collés aux dossiers pendant le pan et le zoom, et ne
+  régénèrent leurs textures qu'au repos ou à basse fréquence.
+- Metadata de dossier affichée seulement si l'en-tête a la place nécessaire,
+  pour ne pas recouvrir les fichiers.
+
+### Panneau et barre supérieure
+
+- Panneau : hiérarchie Projet / statistiques / Git / diagnostics / légende,
+  espacements et séparateurs revus, actions qui passent à la ligne.
+- Barre supérieure : marque et projet mieux séparés, menus plus sobres, état
+  actif accentué, accès **AI Explain** compact avec état du moteur.
+- Recherche, légende, HUD, mini-carte et dialogues alignés sur les mêmes
+  surfaces, rayons et ombres.

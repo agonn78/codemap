@@ -1,0 +1,147 @@
+{
+  "schemaVersion": 1,
+  "upstream": {
+    "repository": "ggml-org/llama.cpp",
+    "release": "b13083",
+    "tag": "b13083",
+    "releaseKind": "nightly-pre-release",
+    "verifiedAt": "2026-12-08",
+    "baseUrl": "https://github.com/ggml-org/llama.cpp/releases/download/b13083/"
+  },
+  "platforms": {
+    "windows/amd64": {
+      "cpu": {
+        "assets": [
+          {
+            "kind": "runtime",
+            "asset": "llama-b13083-bin-win-cpu-x64.zip",
+            "format": "zip",
+            "sha256": "0401bb6f108bbeec905d55883cf9406cf2407edbb7220ed6f8f74811388b304c",
+            "size": 25643868
+          }
+        ]
+      },
+      "vulkan": {
+        "assets": [
+          {
+            "kind": "runtime",
+            "asset": "llama-b13083-bin-win-vulkan-x64.zip",
+            "format": "zip",
+            "sha256": "2481f9c9d63a03bbc9c0a116843f3e1ba5e4fb27472464f43def80b871728755",
+            "size": 38726315
+          }
+        ]
+      },
+      "cuda": {
+        "assets": [
+          {
+            "kind": "runtime",
+            "asset": "llama-b13083-bin-win-cuda-12.4-x64.zip",
+            "format": "zip",
+            "sha256": "ff1ba7047d7f8ddb5202994015cbc740a64d1b2d17bca96d945b732a0020f4ab",
+            "size": 376892152
+          },
+          {
+            "kind": "cuda-runtime",
+            "asset": "cudart-llama-bin-win-cuda-12.4-x64.zip",
+            "format": "zip",
+            "sha256": "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6",
+            "size": 391443627
+          }
+        ]
+      }
+    },
+    "linux/amd64": {
+      "cpu": {
+        "assets": [
+          {
+            "kind": "runtime",
+            "asset": "llama-b13083-bin-ubuntu-x64.tar.gz",
+            "format": "tar.gz",
+            "sha256": "2616602ba94944dd0e00bcf740cea3ab6547a2dcc60879168c27993e64caf78d",
+            "size": 23838355
+          }
+        ]
+      },
+      "vulkan": {
+        "assets": [
+          {
+            "kind": "runtime",
+            "asset": "llama-b13083-bin-ubuntu-vulkan-x64.tar.gz",
+            "format": "tar.gz",
+            "sha256": "ca9377735a47468e48e623e1ad3f7c5c87fb19f22884d73f75d131591e118a64",
+            "size": 36648062
+          }
+        ]
+      },
+      "cuda": {
+        "assets": [
+          {
+            "kind": "runtime",
+            "asset": "llama-b13083-bin-ubuntu-cuda-13.5-x64.tar.gz",
+            "format": "tar.gz",
+            "sha256": "5e387655642c9fba9d7c3b54931aaf9f5db0f92b6a3063338bba5831234956bf",
+            "size": 234231721
+          },
+          {
+            "kind": "cuda-runtime",
+            "asset": "cudart-llama-b13083-bin-ubuntu-cuda-13.5-x64.tar.gz",
+            "format": "tar.gz",
+            "sha256": "1dc1e65067f663dcfe8d20a75d72eb23504ccde8064da67d1c980a910725a242",
+            "size": 444078819
+          }
+        ]
+      }
+    },
+    "linux/arm64": {
+      "cpu": {
+        "assets": [
+          {
+            "kind": "runtime",
+            "asset": "llama-b13083-bin-ubuntu-arm64.tar.gz",
+            "format": "tar.gz",
+            "sha256": "758c671e27382365b5aeaf48861043a2e3ad7b7d5c3c254ba595d8a2a75d62a7",
+            "size": 19373432
+          }
+        ]
+      },
+      "vulkan": {
+        "assets": [
+          {
+            "kind": "runtime",
+            "asset": "llama-b13083-bin-ubuntu-vulkan-arm64.tar.gz",
+            "format": "tar.gz",
+            "sha256": "5c63889f097140caba725eac73a248c5832efaae0e44689950eb37d53065ec70",
+            "size": 29399287
+          }
+        ]
+      }
+    },
+    "darwin/arm64": {
+      "metal": {
+        "assets": [
+          {
+            "kind": "runtime",
+            "asset": "llama-b13083-bin-macos-arm64.tar.gz",
+            "format": "tar.gz",
+            "sha256": "b80b74810e85e8164d528191fe5e9f0ea1dc2763e4dedd7baed7887219254f09",
+            "size": 17239474
+          }
+        ]
+      }
+    },
+    "darwin/amd64": {
+      "cpu": {
+        "assets": [
+          {
+            "kind": "runtime",
+            "asset": "llama-b13083-bin-macos-x64.tar.gz",
+            "format": "tar.gz",
+            "sha256": "06327c7060f187ee591919c2081d2a4840bf589af25f7480bdeb5bf49cf89486",
+            "size": 12818078
+          }
+        ]
+      }
+    }
+  }
+}

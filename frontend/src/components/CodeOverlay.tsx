@@ -16,6 +16,7 @@ export interface CodeOverlayProps {
   readonly dataset: CodeMapDataset | null;
   readonly selection: MapSelection | null;
   readonly activatedId: string | null;
+  readonly autoFocusId: string | null;
   readonly readingLine: number | null;
   readonly panelOpen: boolean;
   readonly readingScrimOpacity: number;
@@ -102,6 +103,10 @@ export function CodeOverlay(props: CodeOverlayProps): ReactNode {
   useEffect(() => {
     controllerRef.current?.setActivated(props.activatedId);
   }, [props.activatedId]);
+
+  useEffect(() => {
+    controllerRef.current?.setAutoFocus(props.autoFocusId);
+  }, [props.autoFocusId]);
 
   useEffect(() => {
     if (props.readingLine) controllerRef.current?.revealLine(props.readingLine);

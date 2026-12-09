@@ -59,6 +59,8 @@ interface ReadingWindowRecord {
   loadedBytes: number;
   token: number;
   minimized: boolean;
+  /** Auto-focus windows are closed on zoom-out and never persisted. */
+  ephemeral: boolean;
 }
 
 function windowKey(projectId: string | null | undefined): string | null {
@@ -69,6 +71,8 @@ export class ReadingWindowManager {
   private readonly records: ReadingWindowRecord[] = [];
   private preferredSize: ReadingSize | null = loadReadingSize();
   private activeId: string | null = null;
+  private autoActiveId: string | null = null;
+  private readonly autoOpened = new Set<string>();
   private focusCounter = 20;
   private disposed = false;
   private backdrop: HTMLDivElement | null = null;
@@ -117,23 +121,52 @@ export class ReadingWindowManager {
     if (!id) return;
     const node = this.options.dataset.byId.get(id);
     if (!node || node.type !== "file") return;
+    this.autoOpened.delete(id);
+    if (this.autoActiveId === id) this.autoActiveId = null;
+    this.activate(node, false);
+  }
+
+  /**
+   * Ephemeral window driven by the zoom auto-focus. Zooming out closes only
+   * windows that auto-focus opened; manually opened windows are preserved.
+   */
+  setAutoActivated(id: string | null): void {
+    if (this.autoActiveId === id) return;
+    const previous = this.autoActiveId;
+    this.autoActiveId = id;
+    if (previous && previous !== id && this.autoOpened.delete(previous)) {
+      this.closeWindow(previous, false);
+    }
+    if (!id) return;
+    const node = this.options.dataset.byId.get(id);
+    if (!node || node.type !== "file") {
+      this.autoActiveId = null;
+      return;
+    }
+    const existed = this.records.some((record) => record.id === id);
+    this.activate(node, !existed);
+    if (!existed) this.autoOpened.add(id);
+  }
+
+  private activate(node: FileNode, ephemeral: boolean): void {
     if (!this.multiWindow) {
-      const current = this.records.find((record) => record.id === id);
+      const current = this.records.find((record) => record.id === node.id);
       if (!current) {
         for (const record of [...this.records]) this.closeWindow(record.id, false);
       }
     }
-    const existing = this.records.find((record) => record.id === id);
+    const existing = this.records.find((record) => record.id === node.id);
     if (existing) {
-      if (existing.minimized) this.restoreWindow(id);
-      else this.focusWindow(id);
+      if (!ephemeral) existing.ephemeral = false;
+      if (existing.minimized) this.restoreWindow(node.id);
+      else this.focusWindow(node.id);
       return;
     }
     if (this.records.length >= MAX_OPEN) {
       const victim = this.records.find((record) => record.minimized) ?? this.records[0];
       if (victim) this.closeWindow(victim.id, false);
     }
-    this.openWindow(node);
+    this.openWindow(node, undefined, ephemeral);
   }
 
   revealLine(fileId: string, line: number): void {
@@ -207,6 +240,8 @@ export class ReadingWindowManager {
   }
 
   closeWindow(id: string, notify = true): void {
+    this.autoOpened.delete(id);
+    if (this.autoActiveId === id) this.autoActiveId = null;
     const index = this.records.findIndex((candidate) => candidate.id === id);
     if (index < 0) return;
     const [record] = this.records.splice(index, 1);
@@ -282,7 +317,7 @@ export class ReadingWindowManager {
     this.backdrop = null;
   }
 
-  private openWindow(node: FileNode, saved?: SavedWindow): void {
+  private openWindow(node: FileNode, saved?: SavedWindow, ephemeral = false): void {
     if (this.records.some((record) => record.id === node.id)) return;
     if (!this.multiWindow) {
       for (const record of [...this.records]) this.closeWindow(record.id, false);
@@ -320,6 +355,7 @@ export class ReadingWindowManager {
       loadedBytes: 0,
       token: 0,
       minimized: false,
+      ephemeral,
     };
     this.records.push(record);
     this.options.root.append(surface.element);
@@ -340,11 +376,14 @@ export class ReadingWindowManager {
       record.surface.setDocument(node, demoCodeFor(node));
       this.updateStatus(record, false);
       if (record.minimized) record.surface.suspend();
-      else record.surface.focus();
+      else if (!record.ephemeral) record.surface.focus();
       return;
     }
     record.surface.setLoading(node);
-    if (!record.minimized) record.surface.focus();
+    // Auto-focus windows must not steal the keyboard: the user still needs
+    // `-`/PageDown and the map shortcuts to zoom back out. Wheel scrolling and
+    // a click inside the editor still work.
+    if (!record.minimized && !record.ephemeral) record.surface.focus();
     const token = ++record.token;
     fetchFileContent(node.id, 0, CHUNK_BYTES)
       .then((response) => {
@@ -508,14 +547,16 @@ export class ReadingWindowManager {
     if (this.disposed) return;
     const key = windowKey(this.options.dataset.projectId);
     if (!key) return;
-    const saved: SavedWindow[] = this.records.map((record) => ({
-      fileId: record.id,
-      x: record.rect.x,
-      y: record.rect.y,
-      width: record.rect.width,
-      height: record.rect.height,
-      minimized: record.minimized,
-    }));
+    const saved: SavedWindow[] = this.records
+      .filter((record) => !record.ephemeral)
+      .map((record) => ({
+        fileId: record.id,
+        x: record.rect.x,
+        y: record.rect.y,
+        width: record.rect.width,
+        height: record.rect.height,
+        minimized: record.minimized,
+      }));
     try {
       window.localStorage.setItem(key, JSON.stringify(saved));
     } catch {

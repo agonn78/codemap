@@ -36,10 +36,12 @@ import {
   type NavEntry,
 } from "../features/navigation/navigationHistory";
 import { ProjectDialog } from "../components/ProjectDialog";
+import { PerfHud } from "../components/PerfHud";
 import type { SearchResult } from "../features/search/useSearch";
 import { useSearch } from "../features/search/useSearch";
 import { useProjectWorkspace } from "../features/project/useProjectWorkspace";
 import { MapEngine } from "../canvas/engine/MapEngine";
+import { MapSnapshotStore, useMapSnapshot } from "../canvas/engine/snapshotStore";
 import { DEFAULT_ZOOM_SPEED, sanitizeZoomSpeed } from "../canvas/camera/zoomSpeed";
 import { DEFAULT_PAN_SPEED, sanitizePanSpeed } from "../canvas/camera/panSpeed";
 import {
@@ -137,13 +139,15 @@ export function App(): ReactNode {
   const workspace = useProjectWorkspace({ demoFiles: DEMO_FILE_COUNT });
   const [layout, setLayout] = useState<LayoutResult | null>(null);
   const [layoutDataset, setLayoutDataset] = useState<CodeMapDataset | null>(null);
-  const [snapshot, setSnapshot] = useState<MapSnapshot | null>(null);
+  const [snapshotStore] = useState(() => new MapSnapshotStore());
   const [selection, setSelection] = useState<MapSelection | null>(null);
   const [recentFileIds, setRecentFileIds] = useState<string[]>(() => loadRecentIds());
   const [favoriteIds, setFavoriteIds] = useState<string[]>(() => loadFavoriteIds());
   const [revealLine, setRevealLine] = useState<{ fileId: string; line: number } | null>(null);
   const [engine, setEngine] = useState<MapEngine | null>(null);
   const [activatedId, setActivatedId] = useState<string | null>(null);
+  const [autoFocusId, setAutoFocusId] = useState<string | null>(null);
+  const autoFocusExitingRef = useRef(false);
   const historyRef = useRef(new NavigationHistory());
   const selectionRef = useRef<MapSelection | null>(null);
   const historyKeyRef = useRef("");
@@ -184,13 +188,16 @@ export function App(): ReactNode {
   const [engineError, setEngineError] = useState<string | null>(null);
   const [projectDialogOpen, setProjectDialogOpen] = useState(false);
   const [preferencesLoaded, setPreferencesLoaded] = useState(false);
+  const [perfEnabled] = useState(
+    () => new URLSearchParams(window.location.search).get("perf") === "1",
+  );
   const backend = useBackendStatus();
   const search = useSearch(workspace.displayDataset, workspace.project);
   const engineRef = useRef<MapEngine | null>(null);
   const preferencesRef = useRef<Preferences>({});
   const preferencesHydrated = useRef(false);
   const pendingCameraRestore = useRef(false);
-  const lastCameraSave = useRef(0);
+  const lastSavedCamera = useRef<{ x: number; y: number; zoom: number } | null>(null);
   const lastEpoch = useRef(0);
 
   const selectedNode = useMemo(() => {
@@ -274,10 +281,16 @@ export function App(): ReactNode {
     engineRef.current?.pulseFile(pulse.fileId, pulse.color);
   }, [observatory.pulse]);
 
-  const handleEngineReady = useCallback((next: MapEngine | null) => {
-    engineRef.current = next;
-    setEngine(next);
-  }, []);
+  const handleEngineReady = useCallback(
+    (next: MapEngine | null) => {
+      engineRef.current = next;
+      setEngine(next);
+      if (perfEnabled) {
+        (window as Window & { __codemapEngine?: MapEngine | null }).__codemapEngine = next;
+      }
+    },
+    [perfEnabled],
+  );
 
   const handleLayout = useCallback((nextLayout: LayoutResult, nextDataset: CodeMapDataset) => {
     setLayout(nextLayout);
@@ -303,8 +316,28 @@ export function App(): ReactNode {
 
   const handleSelection = useCallback((next: MapSelection | null) => {
     setSelection(next);
+    // Auto-focus exit clears the map selection without closing a reading
+    // window the user opened manually.
+    if (autoFocusExitingRef.current) return;
     setActivatedId((current) => (current && next && current === next.id ? current : null));
   }, []);
+
+  const handleAutoFocus = useCallback((fileId: string | null) => {
+    if (fileId === null) {
+      autoFocusExitingRef.current = true;
+      queueMicrotask(() => {
+        autoFocusExitingRef.current = false;
+      });
+    }
+    setAutoFocusId(fileId);
+  }, []);
+
+  const handleSnapshot = useCallback(
+    (next: MapSnapshot) => {
+      snapshotStore.set(next);
+    },
+    [snapshotStore],
+  );
 
   const handleError = useCallback((message: string) => {
     setEngineError(message);
@@ -1049,7 +1082,7 @@ export function App(): ReactNode {
   useEffect(() => {
     if (workspace.openEpoch > 0) {
       pendingCameraRestore.current = workspace.mode === "project" && Boolean(workspace.project);
-      lastCameraSave.current = 0;
+      lastSavedCamera.current = null;
     }
   }, [workspace.openEpoch]);
 
@@ -1065,22 +1098,40 @@ export function App(): ReactNode {
   }, [layoutDataset, workspace.renderDataset, project, preferencesLoaded]);
 
   useEffect(() => {
-    if (mode !== "project" || !project || !snapshot) return;
+    if (mode !== "project" || !project) return;
     if (!layoutDataset || layoutDataset !== workspace.renderDataset) return;
-    const now = performance.now();
-    if (now - lastCameraSave.current < 2_500) return;
-    lastCameraSave.current = now;
-    const camera: StoredCamera = {
-      x: snapshot.camera.x,
-      y: snapshot.camera.y,
-      zoom: snapshot.camera.zoom,
+    const projectId = project.id;
+    const save = (): void => {
+      // The camera lives in the engine; reading it on a timer keeps snapshot
+      // publication out of React's render path.
+      if (pendingCameraRestore.current) return;
+      const snapshot = engineRef.current?.getSnapshot();
+      if (!snapshot) return;
+      const camera = snapshot.camera;
+      const previous = lastSavedCamera.current;
+      if (
+        previous &&
+        previous.x === camera.x &&
+        previous.y === camera.y &&
+        previous.zoom === camera.zoom
+      ) {
+        return;
+      }
+      lastSavedCamera.current = { x: camera.x, y: camera.y, zoom: camera.zoom };
+      const stored: StoredCamera = {
+        x: camera.x,
+        y: camera.y,
+        zoom: camera.zoom,
+      };
+      const key = "ui.camera." + projectId;
+      preferencesRef.current = { ...preferencesRef.current, [key]: stored };
+      savePreferences({ [key]: stored }).catch(() => {
+        // Best effort only.
+      });
     };
-    const key = "ui.camera." + project.id;
-    preferencesRef.current = { ...preferencesRef.current, [key]: camera };
-    savePreferences({ [key]: camera }).catch(() => {
-      // Best effort only.
-    });
-  }, [snapshot, mode, project, layoutDataset, workspace.renderDataset]);
+    const timer = window.setInterval(save, 2_500);
+    return () => window.clearInterval(timer);
+  }, [mode, project, layoutDataset, workspace.renderDataset]);
 
 
   useEffect(() => {
@@ -1115,6 +1166,23 @@ export function App(): ReactNode {
         showRelations={features.relations}
         relationsActive={relationsOpen}
         onToggleRelations={() => setRelationsOpen((value) => !value)}
+        showAI={features.aiExplain && mode === "project"}
+        aiOpen={aiOpen}
+        aiStatusLabel={
+          ai.status?.engine.state === "ready"
+            ? "moteur prêt"
+            : ai.status?.model.present
+              ? "modèle prêt"
+              : "modèle non installé"
+        }
+        onToggleAI={() => {
+          if (aiOpen) {
+            setAiOpen(false);
+            return;
+          }
+          setAiFileId(selection?.kind === "file" ? selection.id : null);
+          setAiOpen(true);
+        }}
         busy={busy}
         search={search}
         onTogglePanel={() => setPanelOpen((value) => !value)}
@@ -1135,10 +1203,11 @@ export function App(): ReactNode {
             loadOptions={workspace.loadOptions}
             ready={ready}
             error={engineError}
-            onSnapshot={setSnapshot}
+            onSnapshot={handleSnapshot}
             onSelection={handleSelection}
             onLayout={handleLayout}
             onLayoutStatus={setLayoutBusy}
+            onAutoFocus={handleAutoFocus}
             onActivate={(next, target) => {
               recordTarget(target, next.id, {
                 activatedId: next.kind === "file" ? next.id : null,
@@ -1186,6 +1255,7 @@ export function App(): ReactNode {
               dataset={dataset}
               selection={selection}
               activatedId={activatedId}
+              autoFocusId={autoFocusId}
               readingLine={
                 revealLine && revealLine.fileId === selection?.id ? revealLine.line : null
               }
@@ -1202,7 +1272,7 @@ export function App(): ReactNode {
           </Suspense>
           {features.zoomHud && hudVisible ? (
             <ZoomHud
-              snapshot={snapshot}
+              snapshotStore={snapshotStore}
               onZoomIn={zoomIn}
               onZoomOut={zoomOut}
               onRecenter={recenter}
@@ -1249,7 +1319,7 @@ export function App(): ReactNode {
           {features.minimap && minimapVisible ? (
             <Minimap
               layout={layout}
-              snapshot={snapshot}
+              snapshotStore={snapshotStore}
               onNavigate={navigate}
               onHide={() => setMinimapVisible(false)}
             />
@@ -1265,19 +1335,11 @@ export function App(): ReactNode {
             </button>
           ) : null}
           {features.mapBadge ? (
-            <div className={styles.mapBadge}>
-              <span
-                className={styles.badgeDot + " " + (mode === "project" ? styles.badgeDotReal : "")}
-              />
-              {!snapshot
-                ? "Initialisation"
-                : snapshot.lod === "far"
-                  ? snapshot.totalFiles.toLocaleString("fr-FR") + " fichiers · vue d'ensemble"
-                  : snapshot.visibleFiles.toLocaleString("fr-FR") + " fichiers visibles"}
-              {mode === "project" && project ? (
-                <span className={styles.badgeProject}>révision {project.revision}</span>
-              ) : null}
-            </div>
+            <MapBadge
+              store={snapshotStore}
+              mode={mode}
+              revision={mode === "project" ? (project?.revision ?? null) : null}
+            />
           ) : null}
 
           {showComputeOverlay ? (
@@ -1340,7 +1402,7 @@ export function App(): ReactNode {
           open={panelOpen}
           dataset={workspace.displayDataset}
           layout={layout}
-          snapshot={snapshot}
+          snapshotStore={snapshotStore}
           selected={selectedNode}
           project={project}
           mode={mode}
@@ -1500,6 +1562,33 @@ export function App(): ReactNode {
         onRefresh={() => void workspace.refresh()}
         onSaveExclusions={(patterns) => void workspace.setExclusions(patterns)}
       />
+
+      {perfEnabled ? <PerfHud engine={engine} /> : null}
+    </div>
+  );
+}
+
+function MapBadge(props: {
+  readonly store: MapSnapshotStore;
+  readonly mode: "demo" | "project";
+  readonly revision: number | null;
+}): ReactNode {
+  const snapshot = useMapSnapshot(props.store);
+  return (
+    <div className={styles.mapBadge} data-codemap-blur="true">
+      <span
+        className={
+          styles.badgeDot + " " + (props.mode === "project" ? styles.badgeDotReal : "")
+        }
+      />
+      {!snapshot
+        ? "Initialisation"
+        : snapshot.lod === "far"
+          ? snapshot.totalFiles.toLocaleString("fr-FR") + " fichiers · vue d'ensemble"
+          : snapshot.visibleFiles.toLocaleString("fr-FR") + " fichiers visibles"}
+      {props.revision !== null ? (
+        <span className={styles.badgeProject}>révision {props.revision}</span>
+      ) : null}
     </div>
   );
 }

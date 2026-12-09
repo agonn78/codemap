@@ -1,7 +1,7 @@
 # Publication d'une version
 
 Ce document décrit la chaîne de publication de CodeMap. Elle est utilisée pour
-les releases `v0.1.0`, `v0.1.1` et `v0.1.2`.
+les releases `v0.1.0`, `v0.1.1`, `v0.1.2`, `v0.1.3` et `v0.1.4`.
 
 ## Principe
 
@@ -19,15 +19,20 @@ nommer une release.
 
 ## Plateformes publiées
 
-| Cible | Archive | Exécution validée |
-| --- | --- | --- |
-| Windows AMD64 | `codemap-windows-amd64.zip` | runner `windows-latest` |
-| Linux AMD64 | `codemap-linux-amd64.tar.gz` | runner `ubuntu-latest` |
+| Cible | Archive | Backends IA inclus | Exécution validée |
+| --- | --- | --- | --- |
+| Windows AMD64 | `codemap-windows-amd64.zip` | cpu, vulkan, cuda 12.4 + cudart | runner `windows-latest` |
+| Linux AMD64 | `codemap-linux-amd64.tar.gz` | cpu, vulkan, cuda 13.5 + cudart | runner `ubuntu-latest` |
 
 La CI compile aussi `linux/arm64`, `darwin/arm64` et `darwin/amd64`, mais ces
 cibles ne sont pas publiées : elles ne sont pas exécutées sur un runner natif,
 et macOS n'est pas signé/notarisé. Ne pas annoncer une plateforme comme
 « supportée » sur la seule base d'une compilation croisée.
+
+Le runtime `llama-server` upstream est épinglé sur la pré-release nightly
+**`b13083`** de `ggml-org/llama.cpp`. Ce n'est pas la dernière version stable :
+`v1.1.1` pointe sur `b12977`, sans binaires. Le manifeste
+`scripts/llama-runtime.json` fixe les assets, tailles et SHA-256.
 
 ## Métadonnées injectées
 
@@ -42,6 +47,51 @@ Elles sont injectées par `-ldflags -X` dans
 démarrage. La **version** est affichée dans la barre supérieure de l'interface ;
 le commit et la date restent consultables via `/api/health`. Une archive
 contient aussi un fichier `VERSION` avec ces informations.
+
+## Runtime IA et taille des archives
+
+Le job `build` télécharge, pour chaque plateforme publiée, tous les backends
+déclarés dans le manifeste :
+
+~~~bash
+node scripts/fetch-llama-runtime.mjs \
+  --os linux --arch amd64 --all --out dist/ai-runtime
+~~~
+
+~~~powershell
+node scripts/fetch-llama-runtime.mjs `
+  --os windows --arch amd64 --all --out dist/ai-runtime
+~~~
+
+`releasepack` reçoit ensuite `-runtime-dir ../dist/ai-runtime` et copie le
+contenu sous `runtime/<backend>/`. Le job a un timeout de **90 minutes** : les
+packs CUDA sont lourds et le backend CUDA fusionne deux assets
+(`llama-*-cuda-*` + `cudart-llama-*`).
+
+Ordres de grandeur mesurés le 2026-12-08 :
+
+| Cible | Téléchargement runtime | Installé | Archive compressée |
+| --- | ---: | ---: | ---: |
+| linux/amd64 cpu | 22,7 Mio | 79,9 Mio | ~30 Mio |
+| linux/amd64 vulkan | 35,0 Mio | 120,5 Mio | — |
+| linux/amd64 cuda | 223,4 + 423,5 Mio | 894,5 Mio | — |
+| linux/amd64 complet | ~705 Mio | ~1,1 Gio | **742 Mio** (mesure locale) |
+| windows/amd64 cuda | 359,4 + 373,3 Mio | 1,3 Gio | **795 Mio** (cuda seul) |
+
+Les archives de release sont donc passées de quelques dizaines de Mio à
+plusieurs centaines de Mio. Une archive Windows complète (cpu + vulkan + cuda)
+n'a pas été mesurée ici mais dépasse 800 Mio. Le backend CPU reste la base
+légère ; un build local peut utiliser `--backend cpu`. Ne pas retirer
+silencieusement `cudart` ou `vulkan` d'une release publiée : si le contenu
+change, le documenter et mettre à jour les vérifications.
+
+Vérifications attendues dans les archives :
+
+- `runtime/cpu/llama-server` (ou `.exe`) ;
+- `runtime/vulkan/llama-server` et au moins une bibliothèque partagée ;
+- `runtime/cuda/llama-server`, `libggml-cuda` / `ggml-cuda.dll`, et
+  `libcudart`/`cublas` (Linux) ou `cudart64_*`/`cublas64_*` (Windows) ;
+- les fichiers `LICENSE` / `LICENSE-LLVM-OpenMP` copiés par le script.
 
 ## Préparer une release
 
@@ -66,6 +116,8 @@ contient aussi un fichier `VERSION` avec ces informations.
    - `0.2.0` : nouvelle fonctionnalité significative ;
    - `0.1.1` : correctif ;
    - `0.1.2` : nouvelle fonctionnalité rétrocompatible ;
+   - `0.1.3` : observatory, relations, IA locale, typographie ;
+   - `0.1.4` : moteur IA natif embarqué, UI premium, LOD progressif ;
    - `1.0.0` : première version stable.
 5. Créer le tag annoté et le pousser :
 
@@ -121,11 +173,15 @@ pwsh -File scripts/build.ps1 -Version dev        # Windows
 3. Refus si la Release existe déjà (sur un push de tag).
 4. Tests frontend, build de l'interface, tests Go, `go vet`, `go test -race`.
 5. Construction native Windows AMD64 et Linux AMD64 avec le frontend embarqué.
-6. Démarrage réel du binaire sur chaque runner et vérification de
+6. Téléchargement et vérification SHA-256 du runtime IA (cpu + vulkan + cuda,
+   avec `cudart` pour CUDA) via `scripts/fetch-llama-runtime.mjs --all`.
+7. Démarrage réel du binaire sur chaque runner et vérification de
    `/api/health`, de la version, du commit, de la date et de l'interface
    embarquée (pas le fallback 503).
-7. Création des archives et de leurs sommes SHA256.
-8. Vérification des sommes, génération des notes depuis les commits, création
+8. Empaquetage avec `-runtime-dir`, création des archives et de leurs sommes
+   SHA256, vérification de la présence de `runtime/cpu`, `runtime/vulkan` et
+   `runtime/cuda` (dont les bibliothèques CUDA).
+9. Vérification des sommes, génération des notes depuis les commits, création
    d'un **brouillon** de Release, upload des assets, puis publication.
 
 Une Release n'est publiée que si toutes les étapes précédentes réussissent.
@@ -137,9 +193,37 @@ Une Release n'est publiée que si toutes les étapes précédentes réussissent.
 - `SHA256SUMS`
 
 Chaque archive contient le binaire, `README.md`, `LICENSE`,
-`THIRD_PARTY_NOTICES.md`, `INSTALLATION.md`, `VERSION` et un dossier `docs/`
-avec la documentation et les captures. Le nom de l'archive ne contient pas le numéro de
-version : la version est dans le tag, la Release et le fichier `VERSION`.
+`THIRD_PARTY_NOTICES.md`, `INSTALLATION.md`, `VERSION`, un dossier `docs/`
+avec la documentation et les captures, et un dossier `runtime/` avec les
+backends IA (`cpu`, `vulkan`, `cuda`). Le nom de l'archive ne contient pas le
+numéro de version : la version est dans le tag, la Release et le fichier
+`VERSION`.
+
+Le poids des assets est dominé par CUDA : une archive Linux complète mesure
+environ 742 Mio. Prévoir un espace disque suffisant sur le runner et lors du
+téléchargement. La limite GitHub par asset de release (2 Gio) reste respectée
+pour les mesures connues, mais Windows + CUDA doit être vérifié à chaque
+changement majeur de version upstream.
+
+## Runtime IA : licences et limites
+
+- llama.cpp / `llama-server` : MIT ; les fichiers `LICENSE` upstream sont
+  copiés dans chaque dossier de backend.
+- `LICENSE-LLVM-OpenMP` : Apache-2.0 avec exceptions LLVM, copié s'il est
+  présent.
+- CUDA Runtime (`cudart`, `cublas`, `cublasLt`) : redistribué par NVIDIA selon
+  les termes du CUDA Toolkit EULA / NVIDIA CUDA redistributable, via l'asset
+  upstream `cudart-llama-*`.
+- Vulkan et Metal utilisent les pilotes/API du système ; aucun runtime complet
+  n'est embarqué.
+- Le modèle Qwen n'est pas dans l'archive et reste téléchargé à la demande.
+- Windows dépend du Microsoft Visual C++ Redistributable
+  (`VCRUNTIME140*.dll`, `MSVCP140.dll`), non embarqué pour des raisons de
+  licence. Ce point est **non vérifié** sur une installation minimale.
+- macOS : binaire arm64 signé ad hoc, x64 non signé, minimum 13.3. Les archives
+  CodeMap ne sont ni signées ni notarisées et macOS n'est pas publié.
+- Seul linux/amd64 cpu est exécuté et validé dans l'environnement de référence.
+  Les backends GPU et les autres plateformes restent **UNVERIFIED**.
 
 ## Notes de version
 
@@ -199,6 +283,10 @@ le retour arrière.
   `v*` dans les paramètres du dépôt.
 - Les commandes shell utilisent des variables d'environnement citées, jamais
   une interpolation directe de données non fiables.
+- Le runtime IA est téléchargé depuis une URL HTTPS fixe, avec taille et
+  SHA-256 imposées par `scripts/llama-runtime.json` ; l'extraction valide les
+  chemins d'archive et échoue si `llama-server` manque. Aucune commande n'est
+  construite par interpolation shell.
 - Aucun secret n'est copié dans les archives ou les logs.
 - Pas de signature cryptographique pour l'instant. Évolutions possibles :
   Authenticode (Windows), notarisation Apple, signature GPG des sommes, ou

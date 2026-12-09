@@ -39,6 +39,11 @@ mkdir -p "$root/dist"
 (cd "$root/backend" && CGO_ENABLED=0 go build -trimpath -buildvcs=false \
   -ldflags "-s -w -X github.com/codemap-dev/codemap/backend/internal/config.Version=$version -X github.com/codemap-dev/codemap/backend/internal/config.Commit=$commit -X github.com/codemap-dev/codemap/backend/internal/config.BuildDate=$build_date" \
   -o "$root/dist/codemap" ./cmd/codemap)
-(cd "$root/backend" && go run ./cmd/releasepack \
-  -root .. -binary "$root/dist/codemap" -outdir "$root/dist" \
-  -os "$os" -arch "$arch" -version "$version" -commit "$commit" -build-date "$build_date")
+pack_args=(
+  -root .. -binary "$root/dist/codemap" -outdir "$root/dist"
+  -os "$os" -arch "$arch" -version "$version" -commit "$commit" -build-date "$build_date"
+)
+if [ -n "${CODEMAP_AI_RUNTIME_DIR:-}" ]; then
+  pack_args+=(-runtime-dir "$CODEMAP_AI_RUNTIME_DIR")
+fi
+(cd "$root/backend" && go run ./cmd/releasepack "${pack_args[@]}")

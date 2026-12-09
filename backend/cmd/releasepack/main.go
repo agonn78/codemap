@@ -28,14 +28,15 @@ const (
 )
 
 type options struct {
-	goos      string
-	goarch    string
-	version   string
-	commit    string
-	buildDate string
-	binary    string
-	root      string
-	outDir    string
+	goos       string
+	goarch     string
+	version    string
+	commit     string
+	buildDate  string
+	binary     string
+	root       string
+	outDir     string
+	runtimeDir string
 }
 
 type archiveEntry struct {
@@ -56,6 +57,7 @@ func main() {
 	flag.StringVar(&o.binary, "binary", "", "path to the built binary")
 	flag.StringVar(&o.root, "root", ".", "repository root containing README/LICENSE/docs")
 	flag.StringVar(&o.outDir, "outdir", "dist", "output directory")
+	flag.StringVar(&o.runtimeDir, "runtime-dir", "", "optional directory containing the bundled AI runtime (copied under runtime/)")
 	flag.Parse()
 
 	if _, err := packageRelease(o); err != nil {
@@ -124,6 +126,15 @@ func validate(o options) error {
 	if !info.Mode().IsRegular() || info.Size() == 0 {
 		return fmt.Errorf("binary %q is not a regular non-empty file", o.binary)
 	}
+	if strings.TrimSpace(o.runtimeDir) != "" {
+		runtimeInfo, err := os.Stat(o.runtimeDir)
+		if err != nil {
+			return fmt.Errorf("runtime directory: %w", err)
+		}
+		if !runtimeInfo.IsDir() {
+			return fmt.Errorf("runtime path %q is not a directory", o.runtimeDir)
+		}
+	}
 	return nil
 }
 
@@ -172,6 +183,37 @@ func collectEntries(o options, base string) ([]archiveEntry, error) {
 		})
 		if walkErr != nil {
 			return nil, fmt.Errorf("read docs: %w", walkErr)
+		}
+	}
+	if strings.TrimSpace(o.runtimeDir) != "" {
+		walkErr := filepath.WalkDir(o.runtimeDir, func(current string, entry fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if entry.IsDir() {
+				return nil
+			}
+			info, err := entry.Info()
+			if err != nil {
+				return err
+			}
+			if !info.Mode().IsRegular() {
+				return nil
+			}
+			relative, err := filepath.Rel(o.runtimeDir, current)
+			if err != nil {
+				return err
+			}
+			entries = append(entries, fileEntry(
+				path.Join(base, "runtime", filepath.ToSlash(relative)),
+				current,
+				info.Mode().Perm(),
+				o.goos == "windows",
+			))
+			return nil
+		})
+		if walkErr != nil {
+			return nil, fmt.Errorf("read runtime directory: %w", walkErr)
 		}
 	}
 	for _, entry := range entries {

@@ -117,7 +117,7 @@ jobs:
 
   build:
     needs: validate
-    timeout-minutes: 45
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -172,6 +172,12 @@ jobs:
               -X github.com/codemap-dev/codemap/backend/internal/config.Commit=$COMMIT \
               -X github.com/codemap-dev/codemap/backend/internal/config.BuildDate=$BUILD_DATE" \
             -o "../dist/$name" ./cmd/codemap
+      - name: Fetch bundled AI runtime (CPU, Vulkan, CUDA)
+        shell: bash
+        run: |
+          node scripts/fetch-llama-runtime.mjs \
+            --os "${{ matrix.goos }}" --arch "${{ matrix.goarch }}" \
+            --all --out dist/ai-runtime
       - name: Smoke test
         shell: bash
         env:
@@ -191,10 +197,13 @@ jobs:
         run: |
           binary="codemap"
           if [ "$TARGET_OS" = "windows" ]; then binary="codemap.exe"; fi
-          go run ./cmd/releasepack \
-            -root .. -binary "../dist/$binary" -outdir ../dist \
-            -os "$TARGET_OS" -arch "$TARGET_ARCH" \
+          pack_args=(
+            -root .. -binary "../dist/$binary" -outdir ../dist
+            -os "$TARGET_OS" -arch "$TARGET_ARCH"
             -version "$VERSION" -commit "$COMMIT" -build-date "$BUILD_DATE"
+            -runtime-dir ../dist/ai-runtime
+          )
+          go run ./cmd/releasepack "${pack_args[@]}"
           ls -l ../dist
       - name: Verify Linux archive
         if: matrix.goos == 'linux'
@@ -206,9 +215,16 @@ jobs:
             'codemap-linux-amd64/codemap' \
             'codemap-linux-amd64/README.md' \
             'codemap-linux-amd64/INSTALLATION.md' \
-            'codemap-linux-amd64/VERSION'; do
+            'codemap-linux-amd64/VERSION' \
+            'codemap-linux-amd64/runtime/cpu/llama-server' \
+            'codemap-linux-amd64/runtime/vulkan/llama-server' \
+            'codemap-linux-amd64/runtime/cuda/llama-server'; do
             printf '%s\n' "$listing" | grep -qx "$entry"
           done
+          for backend in cpu vulkan cuda; do
+            printf '%s\n' "$listing" | grep -qE "^codemap-linux-amd64/runtime/$backend/lib.*\\.so"
+          done
+          printf '%s\n' "$listing" | grep -qE '^codemap-linux-amd64/runtime/cuda/lib(cudart|cublas)'
           (cd dist && sha256sum -c codemap-linux-amd64.tar.gz.sha256)
       - name: Verify Windows archive
         if: matrix.goos == 'windows'
@@ -226,9 +242,20 @@ jobs:
               'codemap-windows-amd64/LICENSE',
               'codemap-windows-amd64/INSTALLATION.md',
               'codemap-windows-amd64/VERSION',
-              'codemap-windows-amd64/docs/INSTALLATION.md'
+              'codemap-windows-amd64/docs/INSTALLATION.md',
+              'codemap-windows-amd64/runtime/cpu/llama-server.exe',
+              'codemap-windows-amd64/runtime/vulkan/llama-server.exe',
+              'codemap-windows-amd64/runtime/cuda/llama-server.exe'
             )) {
               if ($names -notcontains $expected) { throw "missing archive entry: $expected" }
+            }
+            foreach ($backend in @('cpu', 'vulkan', 'cuda')) {
+              if (-not ($names | Where-Object { $_ -match "^codemap-windows-amd64/runtime/$backend/.*\.dll$" })) {
+                throw "missing $backend runtime DLLs"
+              }
+            }
+            if (-not ($names | Where-Object { $_ -match '^codemap-windows-amd64/runtime/cuda/.*(cudart|cublas).*\.dll$' })) {
+              throw 'missing CUDA runtime DLLs (cudart/cublas)'
             }
             if ($names | Where-Object { $_ -like '*\*' }) { throw 'ZIP entries must use forward slashes' }
           } finally {

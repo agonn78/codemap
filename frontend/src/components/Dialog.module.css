@@ -1,3 +1,19 @@
+@keyframes overlay-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.988);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
 .overlay {
   position: fixed;
   inset: 0;
@@ -6,19 +22,21 @@
   place-items: center;
   padding: 18px;
   background: var(--backdrop);
-  backdrop-filter: blur(5px);
+  backdrop-filter: blur(6px);
+  animation: overlay-in 140ms ease-out;
 }
 
 .dialog {
   display: flex;
   flex-direction: column;
-  width: min(640px, 94vw);
-  max-height: min(84vh, 760px);
+  width: min(660px, 94vw);
+  max-height: min(84vh, 780px);
   overflow: hidden;
   background: var(--surface);
   border: 1px solid var(--border-hover);
-  border-radius: 9px;
-  box-shadow: 0 30px 90px rgba(0, 0, 0, 0.55);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-3), var(--shadow-inset);
+  animation: dialog-in var(--transition-base);
 }
 
 .settings {
@@ -41,35 +59,36 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
-  padding: 14px 16px 11px;
+  padding: 18px 18px 14px;
   border-bottom: 1px solid var(--border);
 }
 
 .eyebrow {
   display: block;
-  margin-bottom: 3px;
+  margin-bottom: 4px;
   font-size: 9px;
-  font-weight: 650;
-  letter-spacing: 0.11em;
+  font-weight: 700;
+  letter-spacing: 0.13em;
   text-transform: uppercase;
   color: var(--muted-2);
 }
 
 .title {
   margin: 0;
-  font-size: 16px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
+  font-size: 17px;
+  font-weight: 620;
+  letter-spacing: -0.012em;
+  color: var(--text-strong);
 }
 
 .close {
   display: grid;
   place-items: center;
-  width: 27px;
-  height: 27px;
+  width: 29px;
+  height: 29px;
   flex: 0 0 auto;
   color: var(--muted);
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 }
 
 .close:hover {
@@ -80,22 +99,22 @@
 .body {
   min-height: 0;
   overflow: auto;
-  padding: 14px 16px 16px;
+  padding: 16px 18px 18px;
 }
 
 .search {
   width: 100%;
-  padding: 9px 11px;
+  padding: 10px 12px;
   color: var(--text);
   background: var(--surface-inset);
   border: 1px solid var(--border-strong);
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   outline: none;
 }
 
 .search:focus {
   border-color: var(--focus);
-  box-shadow: 0 0 0 2px rgba(93, 135, 197, 0.18);
+  box-shadow: 0 0 0 3px rgba(107, 157, 224, 0.14);
 }
 
 .footer {

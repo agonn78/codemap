@@ -73,12 +73,27 @@ remplace la promesse antérieure « le contenu n'est jamais stocké ».
 
 - Le modèle est téléchargé depuis une URL HTTPS fixe (Hugging Face) et vérifié
   par taille et SHA-256 avant installation dans le dossier de données CodeMap.
+- Le runtime `llama-server` est **fourni avec les archives de release**. Il est
+  téléchargé au moment du build depuis les releases officielles
+  `ggml-org/llama.cpp`, puis vérifié par taille et SHA-256 avant extraction.
+  Le manifeste `scripts/llama-runtime.json` fixe la version (`b13083`), les
+  assets et les empreintes ; aucun asset « latest » n'est utilisé.
+- Le runtime CUDA fusionne le pack `llama-*-cuda-*` et le pack
+  `cudart-llama-*` (NVIDIA CUDA redistributable). Le script échoue si les
+  bibliothèques `cudart`/`cublas` manquent : un backend CUDA incomplet n'est
+  jamais empaqueté silencieusement.
+- L'extraction vérifie qu'aucun chemin d'archive ne sort du dossier temporaire
+  (`..`, chemin absolu, lecteur Windows), puis copie uniquement le serveur, les
+  bibliothèques partagées et les fichiers de licence. Les liens symboliques sont
+  résolus et leur cible doit rester dans l'archive extraite.
 - Aucun code du projet n'est envoyé hors de la machine : l'inférence passe par
-  un processus `llama-server` lié à `127.0.0.1`.
+  un processus `llama-server` lié à `127.0.0.1`. Le runtime ne lit que le modèle
+  et le prompt ; il ne reçoit pas le dépôt.
 - `--ai-endpoint` n'accepte qu'une URL HTTP loopback ; les URL distantes,
   identifiants, requêtes et fragments sont refusés.
-- CodeMap ne fournit ni n'exécute de binaire provenant du projet analysé. Le
-  chemin de `llama-server` est choisi par l'utilisateur (PATH ou réglage).
+- CodeMap n'exécute **jamais** un binaire, un script ou un hook du projet
+  analysé. Le seul binaire lancé est `llama-server`, choisi par la
+  configuration, le runtime embarqué ou le `PATH`, jamais par le dépôt.
 - Le cache `ai_explanations` stocke le texte des explications et les faits
   statiques dans la base de préférences locale ; il est supprimable et ne
   contient pas une copie complète du fichier.
@@ -86,7 +101,15 @@ remplace la promesse antérieure « le contenu n'est jamais stocké ».
   faits extraits par CodeMap de l'interprétation du modèle et affiche les
   limites de contexte.
 - Le modèle Qwen3.5-2B Q5_K_M est distribué sous licence Apache-2.0 ; llama.cpp
-  est un moteur externe non embarqué.
+  est sous licence MIT. Les fichiers de licence upstream sont inclus dans
+  l'archive. Les bibliothèques CUDA sont soumises aux termes de redistribution
+  NVIDIA.
+- Sous Windows, `llama-server` dépend du Visual C++ Redistributable
+  (`VCRUNTIME140*.dll`, `MSVCP140.dll`), non embarqué. macOS n'est pas publié :
+  les binaires amont sont signés ad hoc ou non signés et nécessitent une
+  re-signature/notarisation avant diffusion.
+- Seul linux/amd64 cpu est validé de bout en bout dans l'environnement de
+  référence. Les backends GPU, Linux ARM64 et macOS restent **UNVERIFIED**.
 
 ## Surface HTTP
 
@@ -103,6 +126,15 @@ remplace la promesse antérieure « le contenu n'est jamais stocké ».
 - Déni de service local accidentel possible sur un très gros dépôt (indexation
   initiale) ; l'opération est annulable et reprend par contrôle de mtime.
 - Les symlinks ne sont pas testés automatiquement sur Windows sans privilège.
+- Le runtime IA est un binaire upstream précompilé : la confiance repose sur
+  l'épinglage de version et les SHA-256 du manifeste, pas sur une compilation
+  reproductible par CodeMap. Une compromission de l'upstream ou du manifeste se
+  propagerait à l'archive.
+- Les backends CUDA/Vulkan/Metal et les plateformes non Linux AMD64 n'ont pas
+  été exécutés ici ; un défaut de pilote ou de bibliothèque peut apparaître
+  chez l'utilisateur.
+- Windows exige le Visual C++ Redistributable Microsoft ; macOS nécessiterait
+  une signature/notarisation avant publication.
 - Pas de signature de code ni de mise à jour automatique.
 
 ## Vérifications
@@ -178,6 +210,11 @@ Les tests de sécurité vivent dans `internal/project/project_test.go`
 - Les archives sont construites par un outil local (`backend/cmd/releasepack`)
   à partir d'une liste blanche de fichiers ; aucun source, `node_modules`,
   fichier temporaire ou secret n'est inclus.
+- Le runtime IA est récupéré par `scripts/fetch-llama-runtime.mjs` depuis une
+  URL HTTPS fixe. Version, assets, tailles et SHA-256 sont figés dans
+  `scripts/llama-runtime.json` ; le script vérifie chaque empreinte, refuse une
+  archive suspecte ou un `llama-server` manquant, et n'utilise jamais de shell
+  interpolé.
 - Un fichier `SHA256SUMS` est généré et vérifié avant publication.
 - Aucune publication depuis une pull request ; pas de `pull_request_target`.
 - Les actions sont épinglées par SHA.

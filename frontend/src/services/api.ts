@@ -1,7 +1,9 @@
 import { createSSEParser } from "../features/ai/sse";
 import type {
   AIDone,
+  AIHardware,
   AIMeta,
+  AIModelStatus,
   AISettings,
   AIStatus,
   BatchContentResponse,
@@ -320,10 +322,57 @@ export function saveAISettings(settings: AISettings): Promise<AISettings> {
   );
 }
 
-export function downloadAIModel(): Promise<{ download: AIStatus["model"]["download"] }> {
+export function fetchAIModels(): Promise<{ models: AIModelStatus[] }> {
+  return requestJson<{ models: AIModelStatus[] }>(
+    "/api/v1/ai/models",
+    undefined,
+    8_000,
+  );
+}
+
+/** Downloads a catalogue model; without an id the curated model is used. */
+export function downloadAIModelById(
+  id?: string,
+): Promise<{ download: AIStatus["model"]["download"] }> {
   return requestJson<{ download: AIStatus["model"]["download"] }>(
-    "/api/v1/ai/model/download",
-    { method: "POST", body: "{}" },
+    "/api/v1/ai/models/download",
+    { method: "POST", body: JSON.stringify(id ? { id } : {}) },
+    15_000,
+  );
+}
+
+/** Backwards-compatible entry point: defaults to the curated model. */
+export function downloadAIModel(): Promise<{ download: AIStatus["model"]["download"] }> {
+  return downloadAIModelById();
+}
+
+export function deleteAIModelById(id?: string): Promise<unknown> {
+  return requestJson<unknown>(
+    "/api/v1/ai/models/delete",
+    { method: "POST", body: JSON.stringify(id ? { id } : {}) },
+    8_000,
+  );
+}
+
+export interface AISelectModelResponse {
+  readonly selected: string;
+  readonly settings: AISettings;
+  readonly status: AIStatus;
+}
+
+export function selectAIModel(id: string): Promise<AISelectModelResponse> {
+  return requestJson<AISelectModelResponse>(
+    "/api/v1/ai/models/select",
+    { method: "POST", body: JSON.stringify({ id }) },
+    15_000,
+  );
+}
+
+/** Re-detects the local hardware. */
+export function refreshAIHardware(): Promise<AIHardware> {
+  return requestJson<AIHardware>(
+    "/api/v1/ai/hardware?refresh=1",
+    undefined,
     15_000,
   );
 }

@@ -193,6 +193,19 @@ jobs:
               -X github.com/codemap-dev/codemap/backend/internal/config.Commit=$CODEMAP_COMMIT \
               -X github.com/codemap-dev/codemap/backend/internal/config.BuildDate=$CODEMAP_BUILD_DATE" \
             -o "../dist/$name" ./cmd/codemap
+      - name: AI runtime manifest dry-run
+        shell: bash
+        run: |
+          node scripts/fetch-llama-runtime.mjs \
+            --os "${{ matrix.goos }}" --arch "${{ matrix.goarch }}" \
+            --all --out dist/ai-runtime --dry-run
+      - name: Fetch AI runtime (CPU, native targets only)
+        if: matrix.smoke
+        shell: bash
+        run: |
+          node scripts/fetch-llama-runtime.mjs \
+            --os "${{ matrix.goos }}" --arch "${{ matrix.goarch }}" \
+            --backend cpu --out dist/ai-runtime
       - name: Smoke test
         if: matrix.smoke
         shell: bash
@@ -204,11 +217,48 @@ jobs:
           TARGET_OS: ${{ matrix.goos }}
           TARGET_ARCH: ${{ matrix.goarch }}
         run: |
-          go run ./cmd/releasepack \
-            -root .. -binary "../dist/$CODEMAP_BINARY" -outdir ../dist \
-            -os "$TARGET_OS" -arch "$TARGET_ARCH" \
+          pack_args=(
+            -root .. -binary "../dist/$CODEMAP_BINARY" -outdir ../dist
+            -os "$TARGET_OS" -arch "$TARGET_ARCH"
             -version "$CODEMAP_VERSION" -commit "$CODEMAP_COMMIT" -build-date "$CODEMAP_BUILD_DATE"
+          )
+          if [ -d ../dist/ai-runtime ]; then
+            pack_args+=(-runtime-dir ../dist/ai-runtime)
+          fi
+          go run ./cmd/releasepack "${pack_args[@]}"
           ls -l ../dist
+      - name: Verify Linux archive includes AI runtime
+        if: matrix.goos == 'linux'
+        shell: bash
+        env:
+          TARGET_OS: ${{ matrix.goos }}
+          TARGET_ARCH: ${{ matrix.goarch }}
+        run: |
+          set -euo pipefail
+          base="codemap-$TARGET_OS-$TARGET_ARCH"
+          listing="$(tar -tzf "dist/$base.tar.gz")"
+          printf '%s\n' "$listing" | grep -qx "$base/runtime/cpu/llama-server"
+          printf '%s\n' "$listing" | grep -qE "^$base/runtime/cpu/.*\\.so"
+      - name: Verify Windows archive includes AI runtime
+        if: matrix.goos == 'windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = "codemap-${{ matrix.goos }}-${{ matrix.goarch }}"
+          $zip = Get-Item "dist/$base.zip"
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $archive = [System.IO.Compression.ZipFile]::OpenRead($zip.FullName)
+          try {
+            $names = @($archive.Entries | ForEach-Object { $_.FullName })
+            if ($names -notcontains "$base/runtime/cpu/llama-server.exe") {
+              throw 'missing bundled CPU llama-server.exe'
+            }
+            if (-not ($names | Where-Object { $_ -like "$base/runtime/cpu/*.dll" })) {
+              throw 'missing bundled CPU runtime DLLs'
+            }
+          } finally {
+            $archive.Dispose()
+          }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ci-codemap-${{ matrix.goos }}-${{ matrix.goarch }}

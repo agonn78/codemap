@@ -10,7 +10,7 @@ import type {
   Vec2,
 } from "../../types";
 import type { FileBox, FolderBox, LayoutResult, LayoutStrategy } from "../../types/layout";
-import { Camera } from "../camera/Camera";
+import { Camera, type MutableCameraState } from "../camera/Camera";
 import { CameraAnimation } from "../camera/CameraAnimation";
 import { CameraController } from "../camera/CameraController";
 import { DEFAULT_ZOOM_SPEED, sanitizeZoomSpeed } from "../camera/zoomSpeed";
@@ -29,6 +29,7 @@ import { resolveLod } from "../lod/lod";
 import { MapRenderer } from "../renderer/MapRenderer";
 import { CANVAS_BACKGROUND } from "../renderer/theme";
 import { FpsMeter } from "./FpsMeter";
+import { FrameDiagnostics, type FrameDiagnosticsSnapshot } from "./FrameDiagnostics";
 import { IS_SAFARI } from "../../utils/platform";
 
 export interface MapEngineCallbacks {
@@ -37,6 +38,8 @@ export interface MapEngineCallbacks {
   readonly onLayout: (layout: LayoutResult, dataset: CodeMapDataset) => void;
   readonly onLayoutStatus?: (busy: boolean) => void;
   readonly onActivate?: (selection: MapSelection, target: CameraStateInput) => void;
+  /** Fires when a file becomes dominant under the viewport centre, or null. */
+  readonly onAutoFocus?: (fileId: string | null) => void;
   readonly onError: (message: string) => void;
 }
 
@@ -45,14 +48,16 @@ export interface MapEngineOptions {
   readonly useLayoutWorker?: boolean;
   readonly maxDevicePixelRatio?: number;
   readonly instancedFiles?: boolean;
+  /** Opens an ephemeral reading window when a file becomes readable on screen. */
+  readonly autoFocus?: boolean;
 }
 
 /** One rendered frame, delivered synchronously after the PixiJS render pass. */
 export interface MapFrame {
-  readonly camera: import("../../types").CameraState;
-  readonly profile: LodProfile;
-  readonly files: readonly FileBox[];
-  readonly folders: readonly FolderBox[];
+  camera: import("../../types").CameraState;
+  profile: LodProfile;
+  files: readonly FileBox[];
+  folders: readonly FolderBox[];
 }
 
 export type FrameListener = (frame: MapFrame) => void;
@@ -68,8 +73,29 @@ export interface CameraStateInput {
   readonly zoom: number;
 }
 
-const SNAPSHOT_INTERVAL_MS = IS_SAFARI ? 200 : 120;
+const SNAPSHOT_INTERVAL_MS = IS_SAFARI ? 300 : 250;
 const IDLE_STOP_MS = 1_200;
+const INTERACTION_BLUR_MS = 220;
+// A reading window is useful as soon as the tile is readable on screen, even
+// if it does not fill the whole viewport. ~420x300 px is the read-mode floor.
+const AUTO_FOCUS_ENTER_AREA = 126_000;
+const AUTO_FOCUS_EXIT_AREA = 80_000;
+const AUTO_FOCUS_MIN_WIDTH = 280;
+const AUTO_FOCUS_MIN_HEIGHT = 220;
+const AUTO_FOCUS_INTERVAL_MS = 120;
+const AUTO_FOCUS_HOLD_MS = 240;
+const ADAPTIVE_SLOW_FRAME_MS = 18.5;
+const ADAPTIVE_SLOW_BUDGET_MS = 350;
+const ADAPTIVE_COOLDOWN_MS = 2_500;
+const ADAPTIVE_RESTORE_MS = 800;
+// Screen-size driven detail: a folder that is large enough on screen reveals
+// its children even before the global zoom reaches the mid LOD threshold.
+const DETAIL_FOLDER_WIDTH = 140;
+const DETAIL_FOLDER_HEIGHT = 90;
+const DETAIL_FILES_AREA_ENTER = 130_000;
+const DETAIL_FILES_AREA_EXIT = 90_000;
+const DETAIL_FILES_MIN_WIDTH = 280;
+const DETAIL_FILES_MIN_HEIGHT = 200;
 
 /**
  * Owns the map lifecycle: Pixi application, camera, culling, input and HUD
@@ -82,7 +108,11 @@ export class MapEngine {
   private readonly layoutRunner: LayoutRunner;
   private readonly callbacks: MapEngineCallbacks;
   private readonly maxDevicePixelRatio: number;
+  private readonly baseResolution: number;
+  private currentResolution: number;
   private readonly instancedFiles: boolean;
+  private readonly autoFocusEnabled: boolean;
+  private readonly diagnostics = new FrameDiagnostics();
   private zoomSpeed = DEFAULT_ZOOM_SPEED;
   private panSpeed = DEFAULT_PAN_SPEED;
   private scrollMode: ScrollMode = DEFAULT_SCROLL_MODE;
@@ -120,6 +150,36 @@ export class MapEngine {
   private layoutRequestId = 0;
   private datasetIdentity = "";
   private readonly frameListeners = new Set<FrameListener>();
+  private readonly detailDepth = new Float64Array(66);
+  private readonly frameCamera: MutableCameraState = {
+    x: 0,
+    y: 0,
+    zoom: 1,
+    viewportWidth: 1,
+    viewportHeight: 1,
+  };
+  private readonly frameScratch: MapFrame = {
+    camera: this.frameCamera,
+    profile: this.profile,
+    files: this.visibleFiles,
+    folders: this.visibleFolders,
+  };
+  private hoverFrame: number | null = null;
+  private pendingHover: Vec2 | null = null;
+  private interacted = false;
+  private autoFocusId: string | null = null;
+  private autoFocusCandidateId: string | null = null;
+  private autoFocusCandidateSince = 0;
+  private lastAutoFocusAt = 0;
+  private interacting = false;
+  private lastInteractionAt = 0;
+  private lastTouchCameraX = Number.NaN;
+  private lastTouchCameraY = Number.NaN;
+  private lastTouchCameraZoom = Number.NaN;
+  private skipFrameSample = false;
+  private lastFrameAt = 0;
+  private slowFrameMs = 0;
+  private lastResolutionChangeAt = 0;
 
   constructor(
     private readonly host: HTMLElement,
@@ -134,7 +194,13 @@ export class MapEngine {
       useWorker: options.useLayoutWorker ?? options.layoutStrategy === undefined,
     });
     this.maxDevicePixelRatio = options.maxDevicePixelRatio ?? (IS_SAFARI ? 1.5 : 2);
+    this.baseResolution = Math.min(
+      typeof window === "undefined" ? 1 : window.devicePixelRatio || 1,
+      this.maxDevicePixelRatio,
+    );
+    this.currentResolution = this.baseResolution;
     this.instancedFiles = options.instancedFiles !== false;
+    this.autoFocusEnabled = options.autoFocus !== false;
   }
 
   async mount(): Promise<void> {
@@ -147,8 +213,10 @@ export class MapEngine {
         width: size.width,
         height: size.height,
         background: CANVAS_BACKGROUND,
-        antialias: !IS_SAFARI,
-        resolution: Math.min(window.devicePixelRatio || 1, this.maxDevicePixelRatio),
+        // Every tile and folder edge is axis-aligned: MSAA costs fill rate
+        // without improving the rendering, on Chromium as well as Safari.
+        antialias: false,
+        resolution: this.baseResolution,
         autoDensity: true,
         powerPreference: "high-performance",
         preference: this.instancedFiles ? "webgl" : undefined,
@@ -251,7 +319,16 @@ export class MapEngine {
     options: DatasetLoadOptions,
   ): void {
     if (!this.renderer) return;
-    const previousSelection = options.preserveSelection ? this.selection : null;
+    const hadAutoFocus = this.autoFocusId !== null;
+    if (hadAutoFocus) {
+      this.autoFocusId = null;
+      this.callbacks.onAutoFocus?.(null);
+    }
+    this.interacted = false;
+    this.autoFocusCandidateId = null;
+    this.clearInteractionBlur();
+    const previousSelection =
+      options.preserveSelection && !hadAutoFocus ? this.selection : null;
     const buildStarted = performance.now();
     const spatialIndex = new FileSpatialIndex(layout.files, layout.bounds);
     const folderIndex = new BoxSpatialIndex<FolderBox>(layout.folders, layout.bounds, 1_024);
@@ -263,6 +340,9 @@ export class MapEngine {
     this.spatialIndex = spatialIndex;
     this.folderIndex = folderIndex;
     this.buildMs = buildMs;
+    // Start each map from a clean pacing baseline: dataset loading and the
+    // first layout are one-off costs, not navigation stutter.
+    this.diagnostics.reset();
     if (!options.preserveCamera) {
       this.camera.fitRect(layout.bounds, 56, 2.5);
     }
@@ -292,6 +372,7 @@ export class MapEngine {
 
   recenter(): CameraStateInput | null {
     if (!this.layout) return null;
+    this.interacted = true;
     const target = this.camera.computeFitTarget(this.layout.bounds, 56, 2.5);
     this.animation.start(this.camera, target, 380);
     this.requestRender();
@@ -332,6 +413,7 @@ export class MapEngine {
   }
 
   zoomBy(factor: number, anchor?: Vec2): void {
+    this.interacted = true;
     this.animation.cancel();
     const target = this.camera.computeZoomAtTarget(factor, anchor ?? this.viewportCenter());
     this.animation.start(this.camera, target, 160);
@@ -339,6 +421,7 @@ export class MapEngine {
   }
 
   navigateTo(worldX: number, worldY: number): CameraStateInput {
+    this.interacted = true;
     this.animation.cancel();
     this.camera.centerOn(worldX, worldY);
     this.requestRender();
@@ -347,6 +430,7 @@ export class MapEngine {
 
   focusNode(id: string): CameraStateInput | null {
     if (!this.layout) return null;
+    this.interacted = true;
     const box = this.layout.boxes.get(id);
     if (!box) return null;
 
@@ -380,6 +464,20 @@ export class MapEngine {
   getSnapshot(): MapSnapshot | null {
     if (!this.dataset || !this.layout) return null;
     return this.makeSnapshot();
+  }
+
+  /** Frame pacing, long-task and per-phase timings for the perf overlay. */
+  getDiagnostics(): FrameDiagnosticsSnapshot {
+    return this.diagnostics.snapshot();
+  }
+
+  resetDiagnostics(): void {
+    this.diagnostics.reset();
+  }
+
+  /** Debug access for the `?perf=1` overlay. */
+  getAutoFocusId(): string | null {
+    return this.autoFocusId;
   }
 
   getCamera(): Camera {
@@ -435,6 +533,13 @@ export class MapEngine {
     this.destroyed = true;
     this.layoutRequestId += 1;
     this.layoutRunner.destroy();
+    this.diagnostics.destroy();
+    if (this.hoverFrame !== null) {
+      cancelAnimationFrame(this.hoverFrame);
+      this.hoverFrame = null;
+    }
+    this.pendingHover = null;
+    this.clearInteractionBlur();
 
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
@@ -469,21 +574,88 @@ export class MapEngine {
     this.ready = false;
   }
 
+  /**
+   * Global LOD is a baseline; a folder that already fills a large part of the
+   * screen reveals its children and files ahead of the global zoom threshold.
+   * This removes the dead zone where a huge folder fills the viewport but its
+   * contents only appear after one more wheel notch.
+   */
+  private resolveDetailProfile(): LodProfile {
+    const base = resolveLod(this.camera.zoom);
+    if (!this.layout) return base;
+    let showFiles = base.showFiles;
+    let bestFilesArea = 0;
+    const candidates = this.detailDepth;
+    candidates.fill(0);
+
+    for (const folder of this.visibleFolders) {
+      if (folder.isRoot) continue;
+      const screenWidth = folder.width * this.camera.zoom;
+      const screenHeight = folder.height * this.camera.zoom;
+      if (screenWidth >= DETAIL_FOLDER_WIDTH && screenHeight >= DETAIL_FOLDER_HEIGHT) {
+        const depth = Math.min(64, folder.depth);
+        const area = screenWidth * screenHeight;
+        if (area > (candidates[depth] ?? 0)) candidates[depth] = area;
+      }
+      if (screenWidth >= DETAIL_FILES_MIN_WIDTH && screenHeight >= DETAIL_FILES_MIN_HEIGHT) {
+        bestFilesArea = Math.max(bestFilesArea, screenWidth * screenHeight);
+      }
+    }
+
+    // Walk the frontier: showing depth d+1 requires a large enough folder at
+    // depth d. A small deep folder can never keep the whole map expanded.
+    let frontier = 1;
+    while (frontier < 64 && (candidates[frontier] ?? 0) > 0) frontier += 1;
+    const maxDepth = Math.max(base.folderMaxDepth, frontier);
+
+    if (!showFiles) {
+      const threshold =
+        this.profile.showFiles && !base.showFiles
+          ? DETAIL_FILES_AREA_EXIT
+          : DETAIL_FILES_AREA_ENTER;
+      showFiles = bestFilesArea >= threshold;
+    }
+
+    if (
+      maxDepth === base.folderMaxDepth &&
+      showFiles === base.showFiles &&
+      base.folderLabelMaxDepth >= maxDepth
+    ) {
+      return base;
+    }
+    return {
+      ...base,
+      folderMaxDepth: maxDepth,
+      folderLabelMaxDepth: Math.max(base.folderLabelMaxDepth, maxDepth),
+      showFiles,
+    };
+  }
+
   private tick = (): void => {
     if (!this.app || !this.renderer || !this.layout || !this.dataset) {
       this.fps.add(this.app?.ticker.deltaMS ?? 16.7);
       return;
     }
 
-    this.fps.add(this.app.ticker.deltaMS);
     const now = performance.now();
+    const frameMs = this.lastFrameAt > 0 ? now - this.lastFrameAt : 16.7;
+    this.lastFrameAt = now;
+    // The first tick after an idle stop inherits the whole paused duration as
+    // a delta; it is not a rendered frame and must not pollute the percentiles.
+    if (this.skipFrameSample) this.skipFrameSample = false;
+    else this.diagnostics.frame(frameMs);
+
+    this.fps.add(frameMs);
     if (this.animation.update(now, this.camera)) this.dirty = true;
     if (this.renderer?.hasPulses()) this.dirty = true;
 
     let updated = false;
     if (this.dirty) {
-      this.profile = resolveLod(this.camera.zoom);
+      this.profile = this.resolveDetailProfile();
+      const cullStarted = performance.now();
       this.cull(this.profile);
+      this.diagnostics.phase("cull", performance.now() - cullStarted);
+
       const result = this.renderer.update(
         this.camera,
         this.profile,
@@ -491,39 +663,196 @@ export class MapEngine {
         this.visibleFiles,
         this.camera.zoom,
       );
+      this.diagnostics.phase("screen", result.screenMs);
+      this.diagnostics.phase("labels", result.labelsMs);
+      this.diagnostics.phase("overlay", result.overlayMs);
       this.chunksVisible = result.chunksVisible;
       this.dirty = false;
       updated = true;
     }
 
     if (updated && this.frameListeners.size > 0 && this.layout) {
-      const frame: MapFrame = {
-        camera: this.camera.snapshot(),
-        profile: this.profile,
-        files: this.visibleFiles,
-        folders: this.visibleFolders,
-      };
+      const listenersStarted = performance.now();
+      this.camera.snapshotInto(this.frameCamera);
+      this.frameScratch.profile = this.profile;
+      this.frameScratch.files = this.visibleFiles;
+      this.frameScratch.folders = this.visibleFolders;
       for (const listener of this.frameListeners) {
         try {
-          listener(frame);
+          listener(this.frameScratch);
         } catch {
           // A broken overlay must never stop the map ticker.
         }
       }
+      this.diagnostics.phase("listeners", performance.now() - listenersStarted);
     }
 
     if (updated) {
       this.lastRenderedAt = now;
+      const cameraMoved =
+        this.camera.x !== this.lastTouchCameraX ||
+        this.camera.y !== this.lastTouchCameraY ||
+        this.camera.zoom !== this.lastTouchCameraZoom;
+      if (cameraMoved) {
+        this.lastTouchCameraX = this.camera.x;
+        this.lastTouchCameraY = this.camera.y;
+        this.lastTouchCameraZoom = this.camera.zoom;
+        this.touchInteractionBlur(now);
+      }
+      const snapshotStarted = performance.now();
       this.emitSnapshot(false, now);
-    } else if (
-      !this.animation.running &&
-      now - this.lastRenderedAt >= IDLE_STOP_MS
-    ) {
-      if (this.snapshotPending) this.emitSnapshot(true, now);
-      this.app.ticker.stop();
-      this.tickerStopped = true;
+      this.diagnostics.phase("snapshot", performance.now() - snapshotStarted);
+    } else {
+      if (this.interacting && now - this.lastInteractionAt >= INTERACTION_BLUR_MS) {
+        this.clearInteractionBlur();
+      }
+      if (!this.animation.running && now - this.lastRenderedAt >= IDLE_STOP_MS) {
+        if (this.snapshotPending) this.emitSnapshot(true, now);
+        this.app.ticker.stop();
+        this.tickerStopped = true;
+        this.lastFrameAt = 0;
+      }
     }
+
+    if (!this.animation.running) this.evaluateAutoFocus(now);
+    if (this.interacting) this.adaptResolution(frameMs, now);
+    else this.restoreResolution(now);
   };
+
+  /**
+   * Sustained slow frames on a high-DPI display lower the render resolution in
+   * 0.25 steps; the full density comes back when the map settles. This keeps
+   * the 60 fps budget on integrated GPUs without degrading the idle picture.
+   */
+  private adaptResolution(frameMs: number, now: number): void {
+    if (this.baseResolution <= 1.05) return;
+    if (frameMs > ADAPTIVE_SLOW_FRAME_MS) {
+      this.slowFrameMs += Math.min(100, frameMs - 16.7);
+    } else {
+      this.slowFrameMs = Math.max(0, this.slowFrameMs - (16.7 - frameMs) * 2);
+    }
+    if (this.slowFrameMs < ADAPTIVE_SLOW_BUDGET_MS) return;
+    if (now - this.lastResolutionChangeAt < ADAPTIVE_COOLDOWN_MS) return;
+    if (this.currentResolution <= 1.01) return;
+    this.applyResolution(Math.max(1, this.currentResolution - 0.25), now);
+    this.slowFrameMs = 0;
+  }
+
+  private restoreResolution(now: number): void {
+    this.slowFrameMs = 0;
+    if (this.currentResolution === this.baseResolution) return;
+    if (now - this.lastResolutionChangeAt < ADAPTIVE_RESTORE_MS) return;
+    this.applyResolution(this.baseResolution, now);
+  }
+
+  private applyResolution(resolution: number, now: number): void {
+    if (!this.app || !Number.isFinite(resolution) || resolution <= 0) return;
+    const size = this.hostSize();
+    this.app.renderer.resize(size.width, size.height, resolution);
+    this.currentResolution = resolution;
+    this.lastResolutionChangeAt = now;
+  }
+
+  getRenderResolution(): number {
+    return this.currentResolution;
+  }
+
+  getAdaptiveState(): {
+    resolution: number;
+    base: number;
+    slowFrameMs: number;
+    interacting: boolean;
+  } {
+    return {
+      resolution: this.currentResolution,
+      base: this.baseResolution,
+      slowFrameMs: Math.round(this.slowFrameMs),
+      interacting: this.interacting,
+    };
+  }
+
+  /**
+   * While the map moves, the translucent panels stop blurring the WebGL canvas.
+   * The browser otherwise re-runs a full backdrop blur on every frame, which is
+   * expensive on integrated GPUs. Blur comes back shortly after the map settles.
+   */
+  private touchInteractionBlur(now: number): void {
+    this.lastInteractionAt = now;
+    if (this.interacting || typeof document === "undefined") return;
+    this.interacting = true;
+    document.documentElement.dataset.codemapInteracting = "true";
+  }
+
+  private clearInteractionBlur(): void {
+    if (!this.interacting || typeof document === "undefined") return;
+    this.interacting = false;
+    delete document.documentElement.dataset.codemapInteracting;
+  }
+
+  private evaluateAutoFocus(now: number): void {
+    if (!this.autoFocusEnabled || !this.callbacks.onAutoFocus || !this.interacted) return;
+    if (!this.layout || !this.spatialIndex || !this.profile.showFiles) return;
+    if (now - this.lastAutoFocusAt < AUTO_FOCUS_INTERVAL_MS) return;
+    this.lastAutoFocusAt = now;
+
+    this.hitScratch.length = 0;
+    this.spatialIndex.query(
+      { x: this.camera.x, y: this.camera.y, width: 1, height: 1 },
+      this.hitScratch,
+    );
+    let candidate: FileBox | null = null;
+    for (const box of this.hitScratch) {
+      if (rectContainsPoint(box, this.camera.x, this.camera.y)) {
+        candidate = box;
+        break;
+      }
+    }
+
+    const screenWidth = candidate ? candidate.width * this.camera.zoom : 0;
+    const screenHeight = candidate ? candidate.height * this.camera.zoom : 0;
+    const area = screenWidth * screenHeight;
+    const entered =
+      candidate !== null &&
+      area >= AUTO_FOCUS_ENTER_AREA &&
+      screenWidth >= AUTO_FOCUS_MIN_WIDTH &&
+      screenHeight >= AUTO_FOCUS_MIN_HEIGHT;
+    const keepsCurrent =
+      this.autoFocusId !== null &&
+      candidate?.id === this.autoFocusId &&
+      area >= AUTO_FOCUS_EXIT_AREA &&
+      screenWidth >= AUTO_FOCUS_MIN_WIDTH * 0.75 &&
+      screenHeight >= AUTO_FOCUS_MIN_HEIGHT * 0.75;
+
+    if (keepsCurrent) {
+      this.autoFocusCandidateId = null;
+      return;
+    }
+
+    if (entered && candidate) {
+      // Hold the condition briefly so a fast pinch/zoom through a tile does
+      // not flash a reading window on every intermediate file.
+      if (this.autoFocusCandidateId !== candidate.id) {
+        this.autoFocusCandidateId = candidate.id;
+        this.autoFocusCandidateSince = now;
+        return;
+      }
+      if (now - this.autoFocusCandidateSince < AUTO_FOCUS_HOLD_MS) return;
+      if (candidate.id === this.autoFocusId) return;
+      this.autoFocusCandidateId = null;
+      this.autoFocusId = candidate.id;
+      this.setSelection(this.selectionFor(candidate.id, "file"));
+      this.callbacks.onAutoFocus(candidate.id);
+      return;
+    }
+
+    this.autoFocusCandidateId = null;
+    if (this.autoFocusId !== null) {
+      const previousId = this.autoFocusId;
+      this.autoFocusId = null;
+      this.callbacks.onAutoFocus(null);
+      if (this.selection?.id === previousId) this.setSelection(null);
+    }
+  }
 
   private wakeTicker(): void {
     if (
@@ -532,11 +861,15 @@ export class MapEngine {
       (typeof document === "undefined" || !document.hidden)
     ) {
       this.tickerStopped = false;
+      this.skipFrameSample = true;
       this.app.ticker.start();
     }
   }
 
   private requestRender(): void {
+    // Start a fresh pacing window for each interaction burst instead of
+    // carrying load-time long tasks into the navigation percentiles.
+    if (performance.now() - this.lastRenderedAt > 500) this.diagnostics.reset();
     this.dirty = true;
     this.wakeTicker();
   }
@@ -611,7 +944,9 @@ export class MapEngine {
   private hitTest(screen: Vec2): HitResult | null {
     if (!this.layout || !this.spatialIndex || !this.dataset) return null;
     const world = this.camera.screenToWorld(screen.x, screen.y);
-    const profile = resolveLod(this.camera.zoom);
+    // Use the detail profile actually rendered, not the global zoom baseline:
+    // files/folders revealed dynamically must also be clickable.
+    const profile = this.profile;
 
     if (profile.showFiles) {
       this.hitScratch.length = 0;
@@ -642,6 +977,7 @@ export class MapEngine {
   };
 
   private handleDoubleTap = (screen: Vec2): void => {
+    this.interacted = true;
     const hit = this.hitTest(screen);
     if (hit) {
       const selection = this.selectionFor(hit.id, hit.kind);
@@ -670,6 +1006,7 @@ export class MapEngine {
   private attachInput(canvas: HTMLCanvasElement): void {
     this.controller = new CameraController(canvas, this.camera, {
       onChange: () => {
+        this.interacted = true;
         this.animation.cancel();
         this.requestRender();
       },
@@ -688,9 +1025,22 @@ export class MapEngine {
 
   private handleHover = (event: PointerEvent): void => {
     if (event.buttons !== 0 || !this.layout) return;
-    const rect = this.canvas?.getBoundingClientRect();
-    if (!rect) return;
-    const hit = this.hitTest({ x: event.clientX - rect.left, y: event.clientY - rect.top });
+    const point = this.pointerPoint(event);
+    if (!point) return;
+    // Coalesce hover hit-testing to one per animation frame: input devices can
+    // emit far more pointermove events than the display can show.
+    this.pendingHover = point;
+    if (this.hoverFrame === null) {
+      this.hoverFrame = requestAnimationFrame(this.flushHover);
+    }
+  };
+
+  private flushHover = (): void => {
+    this.hoverFrame = null;
+    const point = this.pendingHover;
+    this.pendingHover = null;
+    if (!point || !this.layout) return;
+    const hit = this.hitTest(point);
     const nextId = hit?.id ?? null;
     if (nextId === this.hoveredId) return;
     this.hoveredId = nextId;
@@ -702,7 +1052,19 @@ export class MapEngine {
     }
   };
 
+  private pointerPoint(event: PointerEvent): Vec2 | null {
+    if (event.isTrusted) return { x: event.offsetX, y: event.offsetY };
+    const rect = this.canvas?.getBoundingClientRect();
+    if (!rect) return null;
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+  }
+
   private handlePointerLeave = (): void => {
+    if (this.hoverFrame !== null) {
+      cancelAnimationFrame(this.hoverFrame);
+      this.hoverFrame = null;
+    }
+    this.pendingHover = null;
     if (this.hoveredId === null) return;
     this.hoveredId = null;
     this.renderer?.setHover(null);
@@ -746,6 +1108,7 @@ export class MapEngine {
     }
     if (this.tickerStopped) {
       this.tickerStopped = false;
+      this.skipFrameSample = true;
       this.app.ticker.start();
     }
     this.requestRender();
@@ -783,6 +1146,7 @@ export class MapEngine {
     const pan = panStepForKey(event.code, event.shiftKey, this.panSpeed);
     if (pan) {
       event.preventDefault();
+      this.interacted = true;
       this.animation.cancel();
       this.camera.panByScreen(pan.x, pan.y);
       this.requestRender();

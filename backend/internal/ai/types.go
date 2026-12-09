@@ -26,10 +26,25 @@ var (
 	ErrBinary         = errors.New("fichier binaire non analysable")
 	ErrEmpty          = errors.New("fichier vide : contexte insuffisant")
 	ErrModelMissing   = errors.New("modèle IA non installé")
-	ErrRuntimeMissing = errors.New("moteur llama-server introuvable")
+	ErrUnknownModel   = errors.New("modèle IA inconnu")
+	ErrRuntimeMissing = errors.New("moteur IA embarqué introuvable")
 	ErrEngine         = errors.New("moteur d'inférence indisponible")
 	ErrBusy           = errors.New("une analyse IA est déjà en cours")
 	ErrTimeout        = errors.New("analyse IA expirée")
+)
+
+const (
+	DefaultBatchSize   = 512
+	DefaultUBatchSize  = 256
+	DefaultGPULayers   = -1
+	DefaultRuntimeName = "llama-server"
+	BackendAuto        = "auto"
+	BackendCPU         = "cpu"
+	BackendCUDA        = "cuda"
+	BackendVulkan      = "vulkan"
+	BackendMetal       = "metal"
+	BackendUnknown     = "unknown"
+	BackendExternal    = "external"
 )
 
 // Settings are persisted in the preferences table under ai.settings.
@@ -41,6 +56,13 @@ type Settings struct {
 	Threads           int     `json:"threads"`
 	IdleUnloadSeconds int     `json:"idleUnloadSeconds"`
 	RuntimePath       string  `json:"runtimePath"`
+	ModelID           string  `json:"modelId"`
+	Backend           string  `json:"backend"`
+	GPULayers         int     `json:"gpuLayers"`
+	BatchSize         int     `json:"batchSize"`
+	UBatchSize        int     `json:"ubatchSize"`
+	Mmap              bool    `json:"mmap"`
+	FlashAttention    bool    `json:"flashAttention"`
 }
 
 func DefaultSettings() Settings {
@@ -51,6 +73,13 @@ func DefaultSettings() Settings {
 		ContextSize:       DefaultContext,
 		Threads:           0,
 		IdleUnloadSeconds: 300,
+		ModelID:           ModelID,
+		Backend:           BackendAuto,
+		GPULayers:         DefaultGPULayers,
+		BatchSize:         DefaultBatchSize,
+		UBatchSize:        DefaultUBatchSize,
+		Mmap:              true,
+		FlashAttention:    false,
 	}
 }
 
@@ -72,9 +101,21 @@ type ModelStatus struct {
 	Present      bool           `json:"present"`
 	Verified     bool           `json:"verified"`
 	External     bool           `json:"external"`
+	Selected     bool           `json:"selected"`
+	Curated      bool           `json:"curated"`
+	Quantization string         `json:"quantization,omitempty"`
 	Size         int64          `json:"size"`
 	ExpectedSize int64          `json:"expectedSize"`
 	Download     DownloadStatus `json:"download"`
+}
+
+type EngineMetrics struct {
+	GeneratedTokens int     `json:"generatedTokens"`
+	TokensPerSecond float64 `json:"tokensPerSecond"`
+	FirstTokenMs    int64   `json:"firstTokenMs"`
+	RamBytes        int64   `json:"ramBytes"`
+	VramBytes       int64   `json:"vramBytes"`
+	LastRunAt       string  `json:"lastRunAt,omitempty"`
 }
 
 type EngineStatus struct {
@@ -83,11 +124,19 @@ type EngineStatus struct {
 	Kind          string `json:"kind"`
 	Path          string `json:"path,omitempty"`
 	State         string `json:"state"`
-	ModelLoaded   bool   `json:"modelLoaded"`
-	LastError     string `json:"lastError,omitempty"`
-	LastUsedAt    string `json:"lastUsedAt,omitempty"`
-	LogTail       string `json:"logTail,omitempty"`
-	IdleUnloadSec int    `json:"idleUnloadSeconds"`
+	Backend       string `json:"backend,omitempty"`
+	BackendSource string `json:"backendSource,omitempty"`
+	// ActiveBackend is a best-effort observation from --list-devices or the
+	// startup log. An empty value means unknown; it is never a promise.
+	ActiveBackend  string        `json:"activeBackend,omitempty"`
+	Bundled        bool          `json:"bundled"`
+	RuntimeVersion string        `json:"runtimeVersion,omitempty"`
+	ModelLoaded    bool          `json:"modelLoaded"`
+	LastError      string        `json:"lastError,omitempty"`
+	LastUsedAt     string        `json:"lastUsedAt,omitempty"`
+	LogTail        string        `json:"logTail,omitempty"`
+	IdleUnloadSec  int           `json:"idleUnloadSeconds"`
+	Metrics        EngineMetrics `json:"metrics"`
 }
 
 type CacheStatus struct {
@@ -95,12 +144,14 @@ type CacheStatus struct {
 }
 
 type Status struct {
-	Experimental  bool         `json:"experimental"`
-	Engine        EngineStatus `json:"engine"`
-	Model         ModelStatus  `json:"model"`
-	Settings      Settings     `json:"settings"`
-	Cache         CacheStatus  `json:"cache"`
-	PromptVersion string       `json:"promptVersion"`
+	Experimental  bool          `json:"experimental"`
+	Engine        EngineStatus  `json:"engine"`
+	Model         ModelStatus   `json:"model"`
+	Models        []ModelStatus `json:"models"`
+	Hardware      HardwareInfo  `json:"hardware"`
+	Settings      Settings      `json:"settings"`
+	Cache         CacheStatus   `json:"cache"`
+	PromptVersion string        `json:"promptVersion"`
 }
 
 // Facts are the static observations that are shown separately from the model
